@@ -118,4 +118,27 @@ object BikolpoNativeBridge {
 
     @JvmStatic
     external fun nativeTypingFree(handle: Long)
+
+    // --- Pure-Rust Auto-Punctuation Engine ---
+
+    @JvmStatic
+    external fun nativePunctLoad(modelPath: String, spmPath: String): Long
+
+    @JvmStatic
+    external fun nativePunctRun(
+        handle: Long,
+        text: String,
+        lang: String,
+        autoEndSentence: Boolean,
+        isFinalStopOrPause: Boolean,
+        startsAtSentenceBoundary: Boolean
+    ): String
+
+    @JvmStatic
+    external fun nativePunctClose(handle: Long)
 }
+
+data class PunctTokenSpan(
+    val firstSeqIdx: Int,
+    val lastSeqIdx: Int
+)

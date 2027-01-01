@@ -277,5 +277,86 @@ class VoicePackManagerTest {
         assertTrue(codes.containsAll(listOf("bn", "en", "ar", "ur", "hi")))
         assertEquals(2, resolved.languages.first { it.code == "bn" }.version)
         assertEquals("hi-mr-ur", resolved.languages.first { it.code == "hi" }.resolvedPackId())
+        // Backward-compatibility: missing punctuation_pack merges default cleanly.
+        assertEquals(1, resolved.punctuationPack?.version)
+    }
+
+    @Test
+    fun parsesManifestWithPunctuationPackTracksStateAndDeletesCleanly() = runBlocking {
+        val withPunctManifest = """
+            {
+              "schema_version": 1,
+              "updated_at": "2027-01-02T00:00:00Z",
+              "shared_detector": {
+                "version": 1,
+                "filename": "silero_vad.onnx",
+                "url": "https://example.com/silero_vad.onnx.gz",
+                "size_bytes": 12345
+              },
+              "languages": [
+                {
+                  "code": "bn",
+                  "name": "Bangla",
+                  "native_name": "বাংলা",
+                  "version": 1,
+                  "filename": "bn.tzf",
+                  "url": "https://example.com/bn.tzf.gz",
+                  "size_bytes": 99999
+                }
+              ],
+              "punctuation_pack": {
+                "version": 2,
+                "model": {
+                  "filename": "model_int8.onnx",
+                  "url": "https://example.com/punct.onnx.gz",
+                  "size_bytes": 42000000
+                },
+                "tokenizer": {
+                  "filename": "spm.model",
+                  "url": "https://example.com/spm.model.gz",
+                  "size_bytes": 560000
+                }
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(withPunctManifest))
+
+        val manager = VoicePackManager(
+            voicePacksDir = voicePacksDir,
+            versionStore = store,
+            manifestUrl = server.url("/voice-packs.json").toString(),
+            manifestClient = testClient(),
+            downloadClient = testClient(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val resolved = manager.refreshManifest()
+        assertEquals(2, resolved.punctuationPack?.version)
+        assertTrue(!manager.isPunctuationReady())
+
+        // Simulate installed v1 punctuation pack files -> detects UpdateAvailable for v2
+        val punctDir = File(voicePacksDir, VoicePackManager.PUNCTUATION_DIR_NAME).apply { mkdirs() }
+        File(punctDir, "model_int8.onnx").writeBytes(byteArrayOf(1, 2, 3, 4))
+        File(punctDir, "spm.model").writeBytes(byteArrayOf(5, 6))
+        store.setInstalledPunctuationPackVersion(1)
+        manager.refreshStates()
+
+        assertTrue(manager.isPunctuationReady())
+        val state = manager.punctuationPackState.value
+        assertTrue(state is VoicePackState.UpdateAvailable)
+        val update = state as VoicePackState.UpdateAvailable
+        assertEquals(1, update.installedVersion)
+        assertEquals(2, update.latestVersion)
+
+        // Rejects invalid HTTP url in punctuation_pack
+        assertNull(
+            manager.parseAndValidateManifest(
+                withPunctManifest.replace("https://example.com/punct.onnx.gz", "http://example.com/punct.onnx.gz")
+            )
+        )
+
+        manager.deletePunctuationPack()
+        assertTrue(!manager.isPunctuationReady())
+        assertTrue(manager.punctuationPackState.value is VoicePackState.NotDownloaded)
     }
 }

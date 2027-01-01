@@ -20,6 +20,9 @@ import com.sajjadamin.bikolpo.core.prefs.BikolpoLanguageRegistry
 import com.sajjadamin.bikolpo.core.prefs.BikolpoPreferences
 import com.sajjadamin.bikolpo.core.prefs.KeyboardHeightPreset
 import com.sajjadamin.bikolpo.core.prefs.VoiceIsolationMode
+import com.sajjadamin.bikolpo.core.prefs.VoicePunctuationLayout
+import com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig
+import com.sajjadamin.bikolpo.ui.theme.KeyboardThemePreset
 import com.sajjadamin.bikolpo.core.typing.BanglaTypingEngine
 import com.sajjadamin.bikolpo.core.typing.ProfileBackupCodec
 import com.sajjadamin.bikolpo.core.typing.TextShortcut
@@ -97,12 +100,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val voiceIsolationMode: StateFlow<VoiceIsolationMode> = preferences.voiceIsolationMode
     val emojiKeyEnabled: StateFlow<Boolean> = preferences.emojiKeyEnabled
     val emojiSuggestionsEnabled: StateFlow<Boolean> = preferences.emojiSuggestionsEnabled
+    val showEmojiInTopBar: StateFlow<Boolean> = preferences.showEmojiInTopBar
+    val keepVoiceActiveWhileTyping: StateFlow<Boolean> = preferences.keepVoiceActiveWhileTyping
+    val longPressSymbolsEnabled: StateFlow<Boolean> = preferences.longPressSymbolsEnabled
+    val voicePunctuationRowEnabled: StateFlow<Boolean> = preferences.voicePunctuationRowEnabled
+    val voicePunctuationLayout: StateFlow<VoicePunctuationLayout> = preferences.voicePunctuationLayout
+    val themeConfig: StateFlow<KeyboardThemeConfig> = preferences.themeConfig
+    val autoPunctuationEnabled: StateFlow<Boolean> = preferences.autoPunctuationEnabled
+    val autoPunctuationEndSentence: StateFlow<Boolean> = preferences.autoPunctuationEndSentence
 
     private val _textShortcuts = MutableStateFlow(textShortcutStore.getAll())
     val textShortcuts: StateFlow<List<TextShortcut>> = _textShortcuts.asStateFlow()
     val keyPopupDurationMs: StateFlow<Int> = preferences.keyPopupDurationMs
     val manifest: StateFlow<VoiceManifest> = voicePackManager.manifest
     val packStates: StateFlow<Map<String, VoicePackState>> = voicePackManager.packStates
+    val punctuationPackState: StateFlow<VoicePackState> = voicePackManager.punctuationPackState
 
     private val _setupStatus = MutableStateFlow(SetupStatus())
     val setupStatus: StateFlow<SetupStatus> = _setupStatus.asStateFlow()
@@ -271,6 +283,50 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setEmojiSuggestionsEnabled(enabled: Boolean) {
         preferences.setEmojiSuggestionsEnabled(enabled)
+    }
+
+    fun setShowEmojiInTopBarEnabled(enabled: Boolean) {
+        preferences.setShowEmojiInTopBarEnabled(enabled)
+    }
+
+    fun setKeepVoiceActiveWhileTypingEnabled(enabled: Boolean) {
+        preferences.setKeepVoiceActiveWhileTypingEnabled(enabled)
+    }
+
+    fun setLongPressSymbolsEnabled(enabled: Boolean) {
+        preferences.setLongPressSymbolsEnabled(enabled)
+    }
+
+    fun setVoicePunctuationRowEnabled(enabled: Boolean) {
+        preferences.setVoicePunctuationRowEnabled(enabled)
+    }
+
+    fun setVoicePunctuationLayout(layout: VoicePunctuationLayout) {
+        preferences.setVoicePunctuationLayout(layout)
+    }
+
+    fun setThemePreset(preset: KeyboardThemePreset) {
+        preferences.setThemePreset(preset)
+    }
+
+    fun setKeyBordersEnabled(enabled: Boolean) {
+        preferences.setKeyBordersEnabled(enabled)
+    }
+
+    fun setCustomThemeColors(
+        backgroundArgb: Int? = null,
+        keyArgb: Int? = null,
+        accentArgb: Int? = null
+    ) {
+        preferences.setCustomThemeColors(
+            backgroundArgb = backgroundArgb,
+            keyArgb = keyArgb,
+            accentArgb = accentArgb
+        )
+    }
+
+    fun resetCustomThemeColors() {
+        preferences.resetCustomThemeColors()
     }
 
     fun setAutoCapitalizationEnabled(enabled: Boolean) {
@@ -565,5 +621,25 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteLanguage(langCode: String) {
         voicePackManager.deleteLanguage(langCode)
+    }
+
+    fun setAutoPunctuationEnabled(enabled: Boolean) {
+        preferences.setAutoPunctuationEnabled(enabled)
+    }
+
+    fun setAutoPunctuationEndSentenceEnabled(enabled: Boolean) {
+        preferences.setAutoPunctuationEndSentenceEnabled(enabled)
+    }
+
+    fun downloadPunctuationPack() {
+        voicePackManager.downloadPunctuationPack()
+    }
+
+    fun cancelPunctuationDownload() {
+        voicePackManager.cancelPunctuationDownload()
+    }
+
+    fun deletePunctuationPack() {
+        voicePackManager.deletePunctuationPack()
     }
 }

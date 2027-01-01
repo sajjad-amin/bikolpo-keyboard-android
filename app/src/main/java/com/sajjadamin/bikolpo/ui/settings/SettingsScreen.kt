@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -117,10 +118,13 @@ import com.sajjadamin.bikolpo.core.prefs.BikolpoLanguageRegistry
 import com.sajjadamin.bikolpo.core.prefs.BikolpoPreferences
 import com.sajjadamin.bikolpo.core.prefs.KeyboardHeightPreset
 import com.sajjadamin.bikolpo.core.prefs.VoiceIsolationMode
+import com.sajjadamin.bikolpo.core.prefs.VoicePunctuationLayout
 import com.sajjadamin.bikolpo.core.typing.TextShortcut
 import com.sajjadamin.bikolpo.core.typing.TextShortcutStore
 import com.sajjadamin.bikolpo.core.voice.LanguagePackSpec
+import com.sajjadamin.bikolpo.core.voice.VoicePackManager
 import com.sajjadamin.bikolpo.core.voice.VoicePackState
+import com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig
 import com.sajjadamin.bikolpo.ui.theme.LocalKeyboardPalette
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -130,6 +134,7 @@ import kotlin.math.roundToInt
 private enum class SettingsDestination(val title: String) {
     HOME("Bikolpo"),
     LANGUAGES_VOICE("Languages & Voice"),
+    THEMES("Appearance & Themes"),
     KEYBOARD_LAYOUT("Keyboard & Layout"),
     TYPING_FEEDBACK("Typing & Feedback"),
     CLIPBOARD("Clipboard"),
@@ -177,10 +182,19 @@ fun SettingsScreen(
     val voiceIsolationMode by viewModel.voiceIsolationMode.collectAsState()
     val emojiKeyEnabled by viewModel.emojiKeyEnabled.collectAsState()
     val emojiSuggestionsEnabled by viewModel.emojiSuggestionsEnabled.collectAsState()
+    val showEmojiInTopBar by viewModel.showEmojiInTopBar.collectAsState()
+    val keepVoiceActiveWhileTyping by viewModel.keepVoiceActiveWhileTyping.collectAsState()
+    val longPressSymbolsEnabled by viewModel.longPressSymbolsEnabled.collectAsState()
+    val voicePunctuationRowEnabled by viewModel.voicePunctuationRowEnabled.collectAsState()
+    val voicePunctuationLayout by viewModel.voicePunctuationLayout.collectAsState()
+    val themeConfig by viewModel.themeConfig.collectAsState()
     val profileStatusMessage by viewModel.profileStatusMessage.collectAsState()
     val learnedWordsPreview by viewModel.learnedWordsPreview.collectAsState()
     val manifest by viewModel.manifest.collectAsState()
     val packStates by viewModel.packStates.collectAsState()
+    val punctuationPackState by viewModel.punctuationPackState.collectAsState()
+    val autoPunctuationEnabled by viewModel.autoPunctuationEnabled.collectAsState()
+    val autoPunctuationEndSentence by viewModel.autoPunctuationEndSentence.collectAsState()
 
     val colors = MaterialTheme.colorScheme
     val clipboardManager = LocalClipboardManager.current
@@ -324,6 +338,21 @@ fun SettingsScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
+        } else if (currentScreen == SettingsDestination.THEMES) {
+            AppearanceAndThemesScreen(
+                themeConfig = themeConfig,
+                longPressSymbolsEnabled = longPressSymbolsEnabled,
+                onSelectPreset = viewModel::setThemePreset,
+                onKeyBordersChange = viewModel::setKeyBordersEnabled,
+                onCustomColorChange = viewModel::setCustomThemeColors,
+                onResetCustomColors = viewModel::resetCustomThemeColors,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -341,6 +370,7 @@ fun SettingsScreen(
                         activeLanguage = activeLanguage,
                         enabledLanguages = enabledLanguages,
                         packStates = packStates,
+                        themeConfig = themeConfig,
                         keyboardHeightPreset = keyboardHeightPreset,
                         banglaScriptShortcutEnabled = banglaScriptShortcutEnabled,
                         clipboardHistoryEnabled = clipboardHistoryEnabled,
@@ -363,17 +393,35 @@ fun SettingsScreen(
                         enabledLanguages = enabledLanguages,
                         languages = manifest.languages,
                         packStates = packStates,
+                        punctuationPackState = punctuationPackState,
+                        punctuationPackSizeBytes = manifest.punctuationPack?.totalDownloadBytes()
+                            ?: VoicePackManager.DEFAULT_PUNCTUATION_PACK.totalDownloadBytes(),
                         voiceIsolationMode = voiceIsolationMode,
+                        keepVoiceActiveWhileTyping = keepVoiceActiveWhileTyping,
+                        voicePunctuationRowEnabled = voicePunctuationRowEnabled,
+                        voicePunctuationLayout = voicePunctuationLayout,
+                        autoPunctuationEnabled = autoPunctuationEnabled,
+                        autoPunctuationEndSentence = autoPunctuationEndSentence,
                         sharedVoiceLanguagesFor = viewModel::sharedVoiceLanguagesFor,
                         onSelectLanguage = viewModel::setLanguage,
                         onEnableLanguage = viewModel::enableLanguage,
                         onDisableLanguage = viewModel::disableLanguage,
                         onMoveLanguage = viewModel::moveLanguage,
                         onVoiceIsolationModeChange = viewModel::setVoiceIsolationMode,
+                        onKeepVoiceActiveWhileTypingChange = viewModel::setKeepVoiceActiveWhileTypingEnabled,
+                        onVoicePunctuationRowChange = viewModel::setVoicePunctuationRowEnabled,
+                        onVoicePunctuationLayoutChange = viewModel::setVoicePunctuationLayout,
+                        onAutoPunctuationChange = viewModel::setAutoPunctuationEnabled,
+                        onAutoPunctuationEndSentenceChange = viewModel::setAutoPunctuationEndSentenceEnabled,
                         onDownload = viewModel::downloadLanguage,
                         onCancel = viewModel::cancelDownload,
-                        onDelete = viewModel::deleteLanguage
+                        onDelete = viewModel::deleteLanguage,
+                        onDownloadPunctuation = viewModel::downloadPunctuationPack,
+                        onCancelPunctuation = viewModel::cancelPunctuationDownload,
+                        onDeletePunctuation = viewModel::deletePunctuationPack
                     )
+
+                    SettingsDestination.THEMES -> Unit
 
                     SettingsDestination.KEYBOARD_LAYOUT -> KeyboardAndLayoutScreen(
                         keyboardHeightPreset = keyboardHeightPreset,
@@ -384,6 +432,7 @@ fun SettingsScreen(
                         arabicHarakatBarEnabled = arabicHarakatBarEnabled,
                         terminalKeysEnabled = terminalKeysEnabled,
                         emojiKeyEnabled = emojiKeyEnabled,
+                        showEmojiInTopBar = showEmojiInTopBar,
                         onHeightPresetChange = viewModel::setKeyboardHeightPreset,
                         onBanglaScriptShortcutChange = viewModel::setBanglaScriptShortcutEnabled,
                         onBanglaScriptSuggestionsChange = viewModel::setBanglaScriptSuggestionsEnabled,
@@ -391,7 +440,8 @@ fun SettingsScreen(
                         onUrduScriptShortcutChange = viewModel::setUrduScriptShortcutEnabled,
                         onArabicHarakatBarChange = viewModel::setArabicHarakatBarEnabled,
                         onTerminalKeysChange = viewModel::setTerminalKeysEnabled,
-                        onEmojiKeyChange = viewModel::setEmojiKeyEnabled
+                        onEmojiKeyChange = viewModel::setEmojiKeyEnabled,
+                        onShowEmojiInTopBarChange = viewModel::setShowEmojiInTopBarEnabled
                     )
 
                     SettingsDestination.TYPING_FEEDBACK -> TypingAndFeedbackScreen(
@@ -399,6 +449,7 @@ fun SettingsScreen(
                         nextWordPredictionEnabled = nextWordPredictionEnabled,
                         pickToFixEnabled = pickToFixEnabled,
                         emojiSuggestionsEnabled = emojiSuggestionsEnabled,
+                        longPressSymbolsEnabled = longPressSymbolsEnabled,
                         autoCapitalizationEnabled = autoCapitalizationEnabled,
                         doubleSpacePunctuationEnabled = doubleSpacePunctuationEnabled,
                         blockOffensiveWordsEnabled = blockOffensiveWordsEnabled,
@@ -409,6 +460,7 @@ fun SettingsScreen(
                         onNextWordPredictionChange = viewModel::setNextWordPredictionEnabled,
                         onPickToFixEnabledChange = viewModel::setPickToFixEnabled,
                         onEmojiSuggestionsChange = viewModel::setEmojiSuggestionsEnabled,
+                        onLongPressSymbolsChange = viewModel::setLongPressSymbolsEnabled,
                         onAutoCapitalizationChange = viewModel::setAutoCapitalizationEnabled,
                         onDoubleSpacePunctuationChange = viewModel::setDoubleSpacePunctuationEnabled,
                         onBlockOffensiveWordsChange = viewModel::setBlockOffensiveWordsEnabled,
@@ -481,6 +533,7 @@ private fun SettingsHomeContent(
     activeLanguage: String,
     enabledLanguages: List<String>,
     packStates: Map<String, VoicePackState>,
+    themeConfig: KeyboardThemeConfig,
     keyboardHeightPreset: KeyboardHeightPreset,
     banglaScriptShortcutEnabled: Boolean,
     clipboardHistoryEnabled: Boolean,
@@ -600,6 +653,14 @@ private fun SettingsHomeContent(
             title = "Languages & Voice",
             subtitle = voiceSummary,
             onClick = { onNavigate(SettingsDestination.LANGUAGES_VOICE) }
+        )
+        HorizontalDivider(color = colors.outlineVariant)
+        SettingsCategoryRow(
+            icon = Icons.Rounded.Palette,
+            title = "Appearance & Themes",
+            subtitle = "${themeConfig.preset.label} • " +
+                if (themeConfig.keyBordersEnabled) "Key borders on" else "Borderless keys",
+            onClick = { onNavigate(SettingsDestination.THEMES) }
         )
         HorizontalDivider(color = colors.outlineVariant)
         SettingsCategoryRow(
@@ -810,16 +871,31 @@ private fun LanguagesAndVoiceScreen(
     enabledLanguages: List<String>,
     languages: List<LanguagePackSpec>,
     packStates: Map<String, VoicePackState>,
+    punctuationPackState: VoicePackState,
+    punctuationPackSizeBytes: Long,
     voiceIsolationMode: VoiceIsolationMode,
+    keepVoiceActiveWhileTyping: Boolean,
+    voicePunctuationRowEnabled: Boolean,
+    voicePunctuationLayout: VoicePunctuationLayout,
+    autoPunctuationEnabled: Boolean,
+    autoPunctuationEndSentence: Boolean,
     sharedVoiceLanguagesFor: (String) -> List<LanguagePackSpec>,
     onSelectLanguage: (String) -> Unit,
     onEnableLanguage: (String) -> Unit,
     onDisableLanguage: (String) -> Unit,
     onMoveLanguage: (String, Int) -> Unit,
     onVoiceIsolationModeChange: (VoiceIsolationMode) -> Unit,
+    onKeepVoiceActiveWhileTypingChange: (Boolean) -> Unit,
+    onVoicePunctuationRowChange: (Boolean) -> Unit,
+    onVoicePunctuationLayoutChange: (VoicePunctuationLayout) -> Unit,
+    onAutoPunctuationChange: (Boolean) -> Unit,
+    onAutoPunctuationEndSentenceChange: (Boolean) -> Unit,
     onDownload: (String) -> Unit,
     onCancel: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onDownloadPunctuation: () -> Unit,
+    onCancelPunctuation: () -> Unit,
+    onDeletePunctuation: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val manifestByCode = remember(languages) { languages.associateBy { it.code } }
@@ -1181,6 +1257,220 @@ private fun LanguagesAndVoiceScreen(
         }
     }
 
+    SectionCard(
+        title = "Voice Controls",
+        subtitle = "Customize how voice input behaves alongside typing."
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Keep Voice Active While Typing",
+                    color = colors.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Keep listening when switching to the typing keyboard",
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = keepVoiceActiveWhileTyping,
+                onCheckedChange = onKeepVoiceActiveWhileTypingChange
+            )
+        }
+
+        HorizontalDivider(color = colors.outlineVariant)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Quick Punctuation Row",
+                    color = colors.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Show one-tap punctuation marks in voice mode",
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = voicePunctuationRowEnabled,
+                onCheckedChange = onVoicePunctuationRowChange
+            )
+        }
+
+        if (voicePunctuationRowEnabled) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Punctuation Row Layout",
+                    color = colors.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                VoicePunctuationLayout.entries.forEach { layoutOption ->
+                    val selectedLayout = voicePunctuationLayout == layoutOption
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onVoicePunctuationLayoutChange(layoutOption) }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadioButton(
+                            selected = selectedLayout,
+                            onClick = { onVoicePunctuationLayoutChange(layoutOption) }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = layoutOption.label,
+                                    color = colors.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                if (layoutOption == VoicePunctuationLayout.EXPANDED) {
+                                    Text(
+                                        text = "Default",
+                                        color = colors.primary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(colors.primaryContainer)
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = layoutOption.subtitle,
+                                color = colors.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val palette = LocalKeyboardPalette.current
+    SectionCard(
+        title = "Smart Punctuation (Experimental)",
+        subtitle = "Offline commas, periods & question marks for Bangla, English, Arabic & Hindi"
+    ) {
+        val punctDisplaySpec = remember(punctuationPackSizeBytes) {
+            LanguagePackSpec(
+                code = "punctuation",
+                name = "Smart Punctuation",
+                nativeName = "Smart Punctuation",
+                version = 1,
+                filename = "punctuation",
+                url = "",
+                sizeBytes = punctuationPackSizeBytes
+            )
+        }
+        LanguagePackRow(
+            spec = punctDisplaySpec,
+            state = punctuationPackState,
+            showLanguageTitle = false,
+            onDownload = onDownloadPunctuation,
+            onCancel = onCancelPunctuation,
+            onDelete = onDeletePunctuation
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.warnAmber.copy(alpha = 0.12f))
+                .border(0.75.dp, palette.warnAmber.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
+            Text(
+                text = "Experimental: Runs an extra offline language model alongside voice recognition. May slightly increase memory usage or response time on some devices.",
+                color = colors.onSurface,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
+
+        HorizontalDivider(color = colors.outlineVariant)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Enable Auto-Punctuation",
+                    color = colors.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Add commas and question marks automatically as you speak",
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = autoPunctuationEnabled,
+                onCheckedChange = onAutoPunctuationChange
+            )
+        }
+
+        if (autoPunctuationEnabled) {
+            HorizontalDivider(color = colors.outlineVariant)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Auto-End Sentence (। / .)",
+                        color = colors.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Add a danda or period automatically after a pause. Keep off to avoid unexpected sentence endings while thinking.",
+                        color = colors.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = autoPunctuationEndSentence,
+                    onCheckedChange = onAutoPunctuationEndSentenceChange
+                )
+            }
+        }
+    }
+
     Text(
         text = "Offline voice files stay on your phone. Bangla, English, Arabic, Urdu, and Hindi all include dedicated keyboards and word suggestions.",
         color = colors.onSurfaceVariant,
@@ -1201,6 +1491,7 @@ private fun KeyboardAndLayoutScreen(
     arabicHarakatBarEnabled: Boolean,
     terminalKeysEnabled: Boolean,
     emojiKeyEnabled: Boolean,
+    showEmojiInTopBar: Boolean,
     onHeightPresetChange: (KeyboardHeightPreset) -> Unit,
     onBanglaScriptShortcutChange: (Boolean) -> Unit,
     onBanglaScriptSuggestionsChange: (Boolean) -> Unit,
@@ -1208,7 +1499,8 @@ private fun KeyboardAndLayoutScreen(
     onUrduScriptShortcutChange: (Boolean) -> Unit,
     onArabicHarakatBarChange: (Boolean) -> Unit,
     onTerminalKeysChange: (Boolean) -> Unit,
-    onEmojiKeyChange: (Boolean) -> Unit
+    onEmojiKeyChange: (Boolean) -> Unit,
+    onShowEmojiInTopBarChange: (Boolean) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -1449,6 +1741,31 @@ private fun KeyboardAndLayoutScreen(
                 onCheckedChange = onEmojiKeyChange
             )
         }
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Show Emoji in Top Bar",
+                    color = colors.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Keep a quick emoji button in the top keyboard bar",
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = showEmojiInTopBar,
+                onCheckedChange = onShowEmojiInTopBarChange
+            )
+        }
     }
 }
 
@@ -1647,6 +1964,7 @@ private fun TypingAndFeedbackScreen(
     nextWordPredictionEnabled: Boolean,
     pickToFixEnabled: Boolean,
     emojiSuggestionsEnabled: Boolean,
+    longPressSymbolsEnabled: Boolean,
     autoCapitalizationEnabled: Boolean,
     doubleSpacePunctuationEnabled: Boolean,
     blockOffensiveWordsEnabled: Boolean,
@@ -1657,6 +1975,7 @@ private fun TypingAndFeedbackScreen(
     onNextWordPredictionChange: (Boolean) -> Unit,
     onPickToFixEnabledChange: (Boolean) -> Unit,
     onEmojiSuggestionsChange: (Boolean) -> Unit,
+    onLongPressSymbolsChange: (Boolean) -> Unit,
     onAutoCapitalizationChange: (Boolean) -> Unit,
     onDoubleSpacePunctuationChange: (Boolean) -> Unit,
     onBlockOffensiveWordsChange: (Boolean) -> Unit,
@@ -1775,6 +2094,33 @@ private fun TypingAndFeedbackScreen(
     }
 
     SectionCard(title = "Smart Typing") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Long-Press Symbols",
+                    color = colors.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Show numbers and symbols on letter keys for quick long-press",
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = longPressSymbolsEnabled,
+                onCheckedChange = onLongPressSymbolsChange
+            )
+        }
+
+        HorizontalDivider(color = colors.outlineVariant)
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -2821,7 +3167,7 @@ private fun AboutScreen(onOpenLicenses: () -> Unit) {
 }
 
 @Composable
-private fun SectionCard(
+internal fun SectionCard(
     title: String,
     subtitle: String? = null,
     highlighted: Boolean = false,

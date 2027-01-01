@@ -23,8 +23,8 @@ fun resolveConfigValue(primaryKey: String, legacyKey: String? = null): String? {
     return null
 }
 
-val appVersionCode = resolveConfigValue("VERSION_CODE")?.toIntOrNull() ?: 1
-val appVersionName = resolveConfigValue("VERSION_NAME") ?: "1.0.0"
+val appVersionCode = resolveConfigValue("VERSION_CODE")?.toIntOrNull() ?: 2
+val appVersionName = resolveConfigValue("VERSION_NAME") ?: "1.1.0"
 
 val configuredStorePath = resolveConfigValue("RELEASE_STORE_FILE", "KEYSTORE_FILE")
 val configuredStoreFile = configuredStorePath?.let { raw ->
@@ -154,6 +154,7 @@ dependencies {
     // Networking & JSON
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
+
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

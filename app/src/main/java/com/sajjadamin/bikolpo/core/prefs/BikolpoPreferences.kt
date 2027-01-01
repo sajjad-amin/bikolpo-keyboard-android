@@ -2,6 +2,8 @@ package com.sajjadamin.bikolpo.core.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig
+import com.sajjadamin.bikolpo.ui.theme.KeyboardThemePreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +70,20 @@ enum class VoiceIsolationMode(
     }
 }
 
+enum class VoicePunctuationLayout(
+    val key: String,
+    val label: String,
+    val subtitle: String
+) {
+    EXPANDED("expanded", "Expanded", "Increase keyboard height"),
+    COMPACT("compact", "Compact", "Share Pick-to-Fix space");
+
+    companion object {
+        fun fromKey(key: String?): VoicePunctuationLayout =
+            entries.find { it.key == key } ?: EXPANDED
+    }
+}
+
 enum class BanglaSetupChoice {
     ENGLISH_TO_BANGLA,
     BANGLA_LETTERS,
@@ -81,6 +97,9 @@ interface VoiceVersionStore {
     fun getInstalledDetectorVersion(): Int
     fun setInstalledDetectorVersion(version: Int)
     fun clearInstalledDetectorVersion()
+    fun getInstalledPunctuationPackVersion(): Int = 0
+    fun setInstalledPunctuationPackVersion(version: Int) {}
+    fun clearInstalledPunctuationPackVersion() {}
 }
 
 class BikolpoPreferences internal constructor(
@@ -189,6 +208,30 @@ class BikolpoPreferences internal constructor(
     private val _recentEmojis = MutableStateFlow(readRecentEmojis())
     val recentEmojis: StateFlow<List<String>> = _recentEmojis.asStateFlow()
 
+    private val _showEmojiInTopBar = MutableStateFlow(readShowEmojiInTopBar())
+    val showEmojiInTopBar: StateFlow<Boolean> = _showEmojiInTopBar.asStateFlow()
+
+    private val _keepVoiceActiveWhileTyping = MutableStateFlow(readKeepVoiceActiveWhileTyping())
+    val keepVoiceActiveWhileTyping: StateFlow<Boolean> = _keepVoiceActiveWhileTyping.asStateFlow()
+
+    private val _longPressSymbolsEnabled = MutableStateFlow(readLongPressSymbolsEnabled())
+    val longPressSymbolsEnabled: StateFlow<Boolean> = _longPressSymbolsEnabled.asStateFlow()
+
+    private val _voicePunctuationRowEnabled = MutableStateFlow(readVoicePunctuationRowEnabled())
+    val voicePunctuationRowEnabled: StateFlow<Boolean> = _voicePunctuationRowEnabled.asStateFlow()
+
+    private val _voicePunctuationLayout = MutableStateFlow(readVoicePunctuationLayout())
+    val voicePunctuationLayout: StateFlow<VoicePunctuationLayout> = _voicePunctuationLayout.asStateFlow()
+
+    private val _themeConfig = MutableStateFlow(readThemeConfig())
+    val themeConfig: StateFlow<KeyboardThemeConfig> = _themeConfig.asStateFlow()
+
+    private val _autoPunctuationEnabled = MutableStateFlow(readAutoPunctuationEnabled())
+    val autoPunctuationEnabled: StateFlow<Boolean> = _autoPunctuationEnabled.asStateFlow()
+
+    private val _autoPunctuationEndSentence = MutableStateFlow(readAutoPunctuationEndSentence())
+    val autoPunctuationEndSentence: StateFlow<Boolean> = _autoPunctuationEndSentence.asStateFlow()
+
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             KEY_LANGUAGE -> _activeLanguage.value = readLanguage()
@@ -256,6 +299,24 @@ class BikolpoPreferences internal constructor(
             KEY_EMOJI_KEY_ENABLED -> _emojiKeyEnabled.value = readEmojiKeyEnabled()
             KEY_EMOJI_SUGGESTIONS_ENABLED -> _emojiSuggestionsEnabled.value = readEmojiSuggestionsEnabled()
             KEY_RECENT_EMOJIS -> _recentEmojis.value = readRecentEmojis()
+            KEY_SHOW_EMOJI_IN_TOP_BAR -> _showEmojiInTopBar.value = readShowEmojiInTopBar()
+            KEY_KEEP_VOICE_ACTIVE_WHILE_TYPING -> {
+                _keepVoiceActiveWhileTyping.value = readKeepVoiceActiveWhileTyping()
+            }
+            KEY_LONG_PRESS_SYMBOLS -> _longPressSymbolsEnabled.value = readLongPressSymbolsEnabled()
+            KEY_VOICE_PUNCTUATION_ROW -> _voicePunctuationRowEnabled.value = readVoicePunctuationRowEnabled()
+            KEY_VOICE_PUNCTUATION_LAYOUT -> _voicePunctuationLayout.value = readVoicePunctuationLayout()
+            KEY_THEME_PRESET,
+            KEY_KEY_BORDERS_ENABLED,
+            KEY_CUSTOM_BG_COLOR,
+            KEY_CUSTOM_KEY_COLOR,
+            KEY_CUSTOM_ACCENT_COLOR -> _themeConfig.value = readThemeConfig()
+            KEY_AUTO_PUNCTUATION_ENABLED -> {
+                _autoPunctuationEnabled.value = readAutoPunctuationEnabled()
+            }
+            KEY_AUTO_PUNCTUATION_END_SENTENCE -> {
+                _autoPunctuationEndSentence.value = readAutoPunctuationEndSentence()
+            }
         }
     }
 
@@ -299,6 +360,14 @@ class BikolpoPreferences internal constructor(
         _emojiKeyEnabled.value = readEmojiKeyEnabled()
         _emojiSuggestionsEnabled.value = readEmojiSuggestionsEnabled()
         _recentEmojis.value = readRecentEmojis()
+        _showEmojiInTopBar.value = readShowEmojiInTopBar()
+        _keepVoiceActiveWhileTyping.value = readKeepVoiceActiveWhileTyping()
+        _longPressSymbolsEnabled.value = readLongPressSymbolsEnabled()
+        _voicePunctuationRowEnabled.value = readVoicePunctuationRowEnabled()
+        _voicePunctuationLayout.value = readVoicePunctuationLayout()
+        _themeConfig.value = readThemeConfig()
+        _autoPunctuationEnabled.value = readAutoPunctuationEnabled()
+        _autoPunctuationEndSentence.value = readAutoPunctuationEndSentence()
     }
 
     fun getEnabledLanguages(): List<String> = readEnabledLanguages()
@@ -497,6 +566,89 @@ class BikolpoPreferences internal constructor(
         _emojiSuggestionsEnabled.value = enabled
     }
 
+    fun isShowEmojiInTopBarEnabled(): Boolean = readShowEmojiInTopBar()
+
+    fun setShowEmojiInTopBarEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_EMOJI_IN_TOP_BAR, enabled).apply()
+        _showEmojiInTopBar.value = enabled
+    }
+
+    fun isKeepVoiceActiveWhileTypingEnabled(): Boolean = readKeepVoiceActiveWhileTyping()
+
+    fun setKeepVoiceActiveWhileTypingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_KEEP_VOICE_ACTIVE_WHILE_TYPING, enabled).apply()
+        _keepVoiceActiveWhileTyping.value = enabled
+    }
+
+    fun isLongPressSymbolsEnabled(): Boolean = readLongPressSymbolsEnabled()
+
+    fun setLongPressSymbolsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LONG_PRESS_SYMBOLS, enabled).apply()
+        _longPressSymbolsEnabled.value = enabled
+    }
+
+    fun isVoicePunctuationRowEnabled(): Boolean = readVoicePunctuationRowEnabled()
+
+    fun setVoicePunctuationRowEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_PUNCTUATION_ROW, enabled).apply()
+        _voicePunctuationRowEnabled.value = enabled
+    }
+
+    fun getVoicePunctuationLayout(): VoicePunctuationLayout = readVoicePunctuationLayout()
+
+    fun setVoicePunctuationLayout(layout: VoicePunctuationLayout) {
+        prefs.edit().putString(KEY_VOICE_PUNCTUATION_LAYOUT, layout.key).apply()
+        _voicePunctuationLayout.value = layout
+    }
+
+    fun getThemeConfig(): KeyboardThemeConfig = readThemeConfig()
+
+    fun setThemePreset(preset: KeyboardThemePreset) {
+        prefs.edit().putString(KEY_THEME_PRESET, preset.key).apply()
+        _themeConfig.value = readThemeConfig()
+    }
+
+    fun setKeyBordersEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_KEY_BORDERS_ENABLED, enabled).apply()
+        _themeConfig.value = readThemeConfig()
+    }
+
+    fun setCustomThemeColors(
+        backgroundArgb: Int? = null,
+        keyArgb: Int? = null,
+        accentArgb: Int? = null
+    ) {
+        val editor = prefs.edit()
+        backgroundArgb?.let { editor.putInt(KEY_CUSTOM_BG_COLOR, it) }
+        keyArgb?.let { editor.putInt(KEY_CUSTOM_KEY_COLOR, it) }
+        accentArgb?.let { editor.putInt(KEY_CUSTOM_ACCENT_COLOR, it) }
+        editor.apply()
+        _themeConfig.value = readThemeConfig()
+    }
+
+    fun resetCustomThemeColors() {
+        prefs.edit()
+            .putInt(KEY_CUSTOM_BG_COLOR, KeyboardThemeConfig.DEFAULT_CUSTOM_BG_ARGB)
+            .putInt(KEY_CUSTOM_KEY_COLOR, KeyboardThemeConfig.DEFAULT_CUSTOM_KEY_ARGB)
+            .putInt(KEY_CUSTOM_ACCENT_COLOR, KeyboardThemeConfig.DEFAULT_CUSTOM_ACCENT_ARGB)
+            .apply()
+        _themeConfig.value = readThemeConfig()
+    }
+
+    fun isAutoPunctuationEnabled(): Boolean = readAutoPunctuationEnabled()
+
+    fun setAutoPunctuationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PUNCTUATION_ENABLED, enabled).apply()
+        _autoPunctuationEnabled.value = enabled
+    }
+
+    fun isAutoPunctuationEndSentenceEnabled(): Boolean = readAutoPunctuationEndSentence()
+
+    fun setAutoPunctuationEndSentenceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PUNCTUATION_END_SENTENCE, enabled).apply()
+        _autoPunctuationEndSentence.value = enabled
+    }
+
     fun getRecentEmojis(): List<String> = readRecentEmojis()
 
     fun recordRecentEmoji(emoji: String) {
@@ -615,6 +767,17 @@ class BikolpoPreferences internal constructor(
         prefs.edit().remove(KEY_DETECTOR_VER).apply()
     }
 
+    override fun getInstalledPunctuationPackVersion(): Int =
+        prefs.getInt(KEY_PUNCT_PACK_VER, 0)
+
+    override fun setInstalledPunctuationPackVersion(version: Int) {
+        prefs.edit().putInt(KEY_PUNCT_PACK_VER, version).apply()
+    }
+
+    override fun clearInstalledPunctuationPackVersion() {
+        prefs.edit().remove(KEY_PUNCT_PACK_VER).apply()
+    }
+
     private fun readLanguage(): String {
         val saved = prefs.getString(KEY_LANGUAGE, LANG_BN)
         val candidate = if (BikolpoLanguageRegistry.isSupported(saved)) saved!! else LANG_BN
@@ -718,6 +881,48 @@ class BikolpoPreferences internal constructor(
     private fun readEmojiSuggestionsEnabled(): Boolean =
         prefs.getBoolean(KEY_EMOJI_SUGGESTIONS_ENABLED, true)
 
+    private fun readShowEmojiInTopBar(): Boolean =
+        prefs.getBoolean(KEY_SHOW_EMOJI_IN_TOP_BAR, false)
+
+    private fun readKeepVoiceActiveWhileTyping(): Boolean =
+        prefs.getBoolean(KEY_KEEP_VOICE_ACTIVE_WHILE_TYPING, true)
+
+    private fun readLongPressSymbolsEnabled(): Boolean =
+        prefs.getBoolean(KEY_LONG_PRESS_SYMBOLS, true)
+
+    private fun readVoicePunctuationRowEnabled(): Boolean =
+        prefs.getBoolean(KEY_VOICE_PUNCTUATION_ROW, false)
+
+    private fun readVoicePunctuationLayout(): VoicePunctuationLayout =
+        VoicePunctuationLayout.fromKey(
+            prefs.getString(KEY_VOICE_PUNCTUATION_LAYOUT, VoicePunctuationLayout.EXPANDED.key)
+        )
+
+    private fun readAutoPunctuationEnabled(): Boolean =
+        prefs.getBoolean(KEY_AUTO_PUNCTUATION_ENABLED, false)
+
+    private fun readAutoPunctuationEndSentence(): Boolean =
+        prefs.getBoolean(KEY_AUTO_PUNCTUATION_END_SENTENCE, false)
+
+    private fun readThemeConfig(): KeyboardThemeConfig = KeyboardThemeConfig(
+        preset = KeyboardThemePreset.fromKey(
+            prefs.getString(KEY_THEME_PRESET, KeyboardThemePreset.SYSTEM_AUTO.key)
+        ),
+        keyBordersEnabled = prefs.getBoolean(KEY_KEY_BORDERS_ENABLED, true),
+        customBackgroundArgb = prefs.getInt(
+            KEY_CUSTOM_BG_COLOR,
+            KeyboardThemeConfig.DEFAULT_CUSTOM_BG_ARGB
+        ),
+        customKeyArgb = prefs.getInt(
+            KEY_CUSTOM_KEY_COLOR,
+            KeyboardThemeConfig.DEFAULT_CUSTOM_KEY_ARGB
+        ),
+        customAccentArgb = prefs.getInt(
+            KEY_CUSTOM_ACCENT_COLOR,
+            KeyboardThemeConfig.DEFAULT_CUSTOM_ACCENT_ARGB
+        )
+    )
+
     private fun readRecentEmojis(): List<String> {
         val raw = prefs.getString(KEY_RECENT_EMOJIS, null).orEmpty()
         if (raw.isBlank()) {
@@ -762,8 +967,21 @@ class BikolpoPreferences internal constructor(
         private const val KEY_EMOJI_KEY_ENABLED = "emoji_key_enabled"
         private const val KEY_EMOJI_SUGGESTIONS_ENABLED = "emoji_suggestions_enabled"
         private const val KEY_RECENT_EMOJIS = "recent_emojis"
+        private const val KEY_SHOW_EMOJI_IN_TOP_BAR = "show_emoji_in_top_bar"
+        private const val KEY_KEEP_VOICE_ACTIVE_WHILE_TYPING = "keep_voice_active_while_typing"
+        private const val KEY_LONG_PRESS_SYMBOLS = "long_press_symbols_enabled"
+        private const val KEY_VOICE_PUNCTUATION_ROW = "voice_punctuation_row_enabled"
+        private const val KEY_VOICE_PUNCTUATION_LAYOUT = "voice_punctuation_layout"
+        private const val KEY_THEME_PRESET = "keyboard_theme_preset"
+        private const val KEY_KEY_BORDERS_ENABLED = "keyboard_key_borders_enabled"
+        private const val KEY_CUSTOM_BG_COLOR = "custom_theme_bg_color"
+        private const val KEY_CUSTOM_KEY_COLOR = "custom_theme_key_color"
+        private const val KEY_CUSTOM_ACCENT_COLOR = "custom_theme_accent_color"
         private const val KEY_PACK_VER_PREFIX = "voice_pack_version_"
         private const val KEY_DETECTOR_VER = "voice_detector_version"
+        private const val KEY_PUNCT_PACK_VER = "punctuation_pack_version"
+        private const val KEY_AUTO_PUNCTUATION_ENABLED = "auto_punctuation_enabled"
+        private const val KEY_AUTO_PUNCTUATION_END_SENTENCE = "auto_punctuation_end_sentence"
 
         const val MAX_RECENT_EMOJIS = 30
         const val DEFAULT_KEY_POPUP_DURATION_MS = 60

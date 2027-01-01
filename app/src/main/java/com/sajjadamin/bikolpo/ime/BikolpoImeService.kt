@@ -3,6 +3,7 @@ package com.sajjadamin.bikolpo.ime
 import android.Manifest
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -11,6 +12,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.sajjadamin.bikolpo.BuildConfig
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -56,6 +59,8 @@ import com.sajjadamin.bikolpo.core.typing.OffensiveWordFilter
 import com.sajjadamin.bikolpo.core.typing.PhoneticComposingBuffer
 import com.sajjadamin.bikolpo.core.typing.TextShortcutStore
 import com.sajjadamin.bikolpo.core.voice.AudioCaptureStreamer
+import com.sajjadamin.bikolpo.core.voice.AutoPunctuationEngine
+import com.sajjadamin.bikolpo.core.voice.SimultaneousVoiceCoordinator
 import com.sajjadamin.bikolpo.core.voice.VoiceEngine
 import com.sajjadamin.bikolpo.core.voice.VoicePackManager
 import com.sajjadamin.bikolpo.core.voice.VoiceRecognitionEvent
@@ -100,23 +105,36 @@ class BikolpoImeService :
     private lateinit var clipboardManager: ClipboardManager
     private val voiceEngine = VoiceEngine()
     private val audioStreamer = AudioCaptureStreamer()
+    private val voiceCoordinator = SimultaneousVoiceCoordinator()
+    private val autoPunctuationEngine = AutoPunctuationEngine()
 
     private val uiState = MutableStateFlow(BikolpoKeyboardUiState())
 
     private var listeningJob: Job? = null
     private var amplitudeJob: Job? = null
     private var idleUnloadJob: Job? = null
+    private var punctuationIdleUnloadJob: Job? = null
+    private var punctuationJob: Job? = null
+    private var punctuationPauseTimerJob: Job? = null
+    @Volatile
+    private var pendingPunctuationRequested: Boolean = false
+    @Volatile
+    private var pendingPunctuationFinal: Boolean = false
     private var restartJob: Job? = null
     private var languageSwitchJob: Job? = null
     private var quickPasteTimeoutJob: Job? = null
     private var clipboardNoticeJob: Job? = null
     private var composingLength: Int = 0
+    @Volatile
+    private var editorSelectionActive: Boolean = false
+    private var voiceSessionCommittedChars: Int = 0
     private var lastHandledDataEpoch: Long = 0L
     private var lastHandledShortcutsEpoch: Long = 0L
     private var lastHandledClipboardEpoch: Long = 0L
     private var lastCapturedClipSignature: String? = null
     private var lastShiftTapTimeMs: Long = 0L
     private var lastManualSpaceTapTimeMs: Long = 0L
+    private var lastImeEditAtMs: Long = 0L
     private var suppressPickToFixUntilMs: Long = 0L
     private val activeListeningId = AtomicLong(0L)
     private val sessionGeneration = AtomicLong(0L)
@@ -159,6 +177,12 @@ class BikolpoImeService :
                 urduTypingStyle = preferences.getUrduTypingStyle(),
                 isUrduScriptShortcutEnabled = preferences.isUrduScriptShortcutEnabled(),
                 isArabicHarakatBarEnabled = preferences.isArabicHarakatBarEnabled(),
+                isShowEmojiInTopBarEnabled = preferences.isShowEmojiInTopBarEnabled(),
+                isKeepVoiceActiveWhileTypingEnabled = preferences.isKeepVoiceActiveWhileTypingEnabled(),
+                isLongPressSymbolsEnabled = preferences.isLongPressSymbolsEnabled(),
+                isVoicePunctuationRowEnabled = preferences.isVoicePunctuationRowEnabled(),
+                voicePunctuationLayout = preferences.getVoicePunctuationLayout(),
+                themeConfig = preferences.getThemeConfig(),
                 isPackReady = voicePackManager.isReady(initialLang)
             )
         }
@@ -359,6 +383,46 @@ class BikolpoImeService :
             }
         }
         serviceScope.launch {
+            preferences.showEmojiInTopBar.collect { enabled ->
+                uiState.update { it.copy(isShowEmojiInTopBarEnabled = enabled) }
+            }
+        }
+        serviceScope.launch {
+            preferences.keepVoiceActiveWhileTyping.collect { enabled ->
+                uiState.update { it.copy(isKeepVoiceActiveWhileTypingEnabled = enabled) }
+            }
+        }
+        serviceScope.launch {
+            preferences.longPressSymbolsEnabled.collect { enabled ->
+                uiState.update { it.copy(isLongPressSymbolsEnabled = enabled) }
+            }
+        }
+        serviceScope.launch {
+            preferences.voicePunctuationRowEnabled.collect { enabled ->
+                uiState.update { it.copy(isVoicePunctuationRowEnabled = enabled) }
+            }
+        }
+        serviceScope.launch {
+            preferences.voicePunctuationLayout.collect { layout ->
+                uiState.update { it.copy(voicePunctuationLayout = layout) }
+            }
+        }
+        serviceScope.launch {
+            preferences.themeConfig.collect { theme ->
+                uiState.update { it.copy(themeConfig = theme) }
+            }
+        }
+        serviceScope.launch {
+            preferences.autoPunctuationEnabled.collect { enabled ->
+                if (!enabled) {
+                    punctuationJob?.cancel()
+                    punctuationPauseTimerJob?.cancel()
+                    punctuationIdleUnloadJob?.cancel()
+                    autoPunctuationEngine.unload()
+                }
+            }
+        }
+        serviceScope.launch {
             voicePackManager.packStates.collect {
                 val activeLang = preferences.getLanguage()
                 uiState.update { state ->
@@ -382,8 +446,8 @@ class BikolpoImeService :
             setViewTreeViewModelStoreOwner(this@BikolpoImeService)
             setViewTreeSavedStateRegistryOwner(this@BikolpoImeService)
             setContent {
-                BikolpoTheme {
-                    val state by uiState.collectAsState()
+                val state by uiState.collectAsState()
+                BikolpoTheme(themeConfig = state.themeConfig) {
                     BikolpoKeyboardUi(
                         state = state,
                         onToggleMode = { handleModeToggle() },
@@ -400,9 +464,11 @@ class BikolpoImeService :
                         onOpenSetup = { openSetupScreenForCurrentNeed() },
                         onOpenSettings = { openSettingsFromKeyboard() },
                         onOpenEmoji = { handleOpenEmoji() },
+                        onToggleEmoji = { handleToggleEmoji() },
                         onCloseEmoji = { handleCloseEmoji() },
                         onEmojiClick = { emoji -> handleEmojiClick(emoji) },
                         onEmojiSuggestionClick = { emoji -> handleEmojiSuggestionClick(emoji) },
+                        onVoicePunctuationClick = { mark -> handleVoicePunctuationClick(mark) },
                         onPickToFixReplace = { word -> handlePickToFixReplace(word) },
                         onPickToFixDelete = { handlePickToFixDelete() },
                         onPickToFixType = { handlePickToFixType() },
@@ -490,7 +556,17 @@ class BikolpoImeService :
         syncTextShortcutsEpoch(preferences.getTextShortcutsEpoch())
         syncClipboardEpoch(preferences.getClipboardEpoch())
         phoneticBuffer.clear()
+        voiceCoordinator.setTypingComposingActive(false)
+        val initialSelActive = info != null &&
+            info.initialSelStart >= 0 &&
+            info.initialSelEnd >= 0 &&
+            info.initialSelStart != info.initialSelEnd
+        editorSelectionActive = initialSelActive
+        voiceCoordinator.setEditorSelectionActive(initialSelActive)
         composingLength = 0
+        voiceSessionCommittedChars = 0
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
         lastManualSpaceTapTimeMs = 0L
         suppressPickToFixUntilMs = 0L
         pickToFixGen.incrementAndGet()
@@ -520,6 +596,12 @@ class BikolpoImeService :
                 isClipboardOpen = false,
                 isEmojiPanelOpen = false,
                 isEmojiKeyEnabled = preferences.isEmojiKeyEnabled(),
+                isShowEmojiInTopBarEnabled = preferences.isShowEmojiInTopBarEnabled(),
+                isKeepVoiceActiveWhileTypingEnabled = preferences.isKeepVoiceActiveWhileTypingEnabled(),
+                isLongPressSymbolsEnabled = preferences.isLongPressSymbolsEnabled(),
+                isVoicePunctuationRowEnabled = preferences.isVoicePunctuationRowEnabled(),
+                voicePunctuationLayout = preferences.getVoicePunctuationLayout(),
+                themeConfig = preferences.getThemeConfig(),
                 clipboardNotice = null,
                 isCtrlArmed = false,
                 isKeyPopupEnabled = preferences.isKeyPopupEnabled(),
@@ -574,14 +656,40 @@ class BikolpoImeService :
             candidatesEnd
         )
         // Clear phonetic composing state if the user tapped elsewhere in the field or cleared text.
+        var jumpedCursor = false
         if (phoneticBuffer.state().isActive) {
             val cursorLeftComposing = (candidatesStart == -1 && candidatesEnd == -1) ||
                 (candidatesEnd >= 0 && (newSelStart != candidatesEnd || newSelEnd != candidatesEnd))
             if (cursorLeftComposing) {
                 phoneticBuffer.clear()
+                voiceCoordinator.setTypingComposingActive(false)
                 composingLength = 0
                 uiState.update { it.copy(rawPhoneticInput = "", typingSuggestions = emptyList()) }
+                jumpedCursor = true
             }
+        }
+        val hasSelection = newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd
+        val selectionEntered = hasSelection && !editorSelectionActive
+        editorSelectionActive = hasSelection
+        voiceCoordinator.setEditorSelectionActive(hasSelection)
+
+        val externalCursorMove = SystemClock.uptimeMillis() - lastImeEditAtMs > EXTERNAL_CURSOR_WINDOW_MS
+        if (hasSelection || jumpedCursor || (externalCursorMove && (uiState.value.isListening || uiState.value.isPreparingVoice))) {
+            if (hasSelection) {
+                // Never call setComposingText over an active selection; just forget local tracking.
+                composingLength = 0
+            }
+            voiceSessionCommittedChars = 0
+            punctuationJob?.cancel()
+            punctuationPauseTimerJob?.cancel()
+            voiceCoordinator.onManualCursorJump()
+            if ((selectionEntered || (!hasSelection && externalCursorMove) || jumpedCursor) && uiState.value.isListening) {
+                restartVoiceSegmentIfListening()
+            }
+        } else if (externalCursorMove) {
+            voiceSessionCommittedChars = 0
+            punctuationJob?.cancel()
+            punctuationPauseTimerJob?.cancel()
         }
         refreshPrecedingScriptChar()
         refreshBanglaScriptSuggestions()
@@ -627,12 +735,31 @@ class BikolpoImeService :
             )
         }
         scheduleIdleVoiceUnload()
+        scheduleIdlePunctuationUnload()
         super.onWindowHidden()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val shouldTrim = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (shouldTrim && !uiState.value.isListening && !uiState.value.isPreparingVoice) {
+            punctuationJob?.cancel()
+            punctuationPauseTimerJob?.cancel()
+            serviceScope.launch {
+                autoPunctuationEngine.unload()
+            }
+        }
     }
 
     override fun onDestroy() {
         clipboardManager.removePrimaryClipChangedListener(primaryClipListener)
         idleUnloadJob?.cancel()
+        punctuationIdleUnloadJob?.cancel()
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
         restartJob?.cancel()
         languageSwitchJob?.cancel()
         listeningJob?.cancel()
@@ -640,6 +767,7 @@ class BikolpoImeService :
         quickPasteTimeoutJob?.cancel()
         clipboardNoticeJob?.cancel()
         voiceEngine.release()
+        autoPunctuationEngine.close()
         typingEngine.close()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         store.clear()
@@ -687,7 +815,23 @@ class BikolpoImeService :
 
     private fun handleModeToggle() {
         if (uiState.value.mode == KeyboardMode.VOICE) {
-            stopListeningAndFlush()
+            if (preferences.isKeepVoiceActiveWhileTypingEnabled()) {
+                val isVoiceLive = uiState.value.isListening || uiState.value.isPreparingVoice
+                if (isVoiceLive) {
+                    if (voiceCoordinator.isVoicePartialActive()) {
+                        recordImeEdit()
+                        currentInputConnection?.finishComposingText()
+                        composingLength = 0
+                    }
+                    voiceCoordinator.bumpEpoch()
+                    voiceCoordinator.resetSilenceTimer()
+                    if (uiState.value.isListening) {
+                        restartVoiceSegmentIfListening()
+                    }
+                }
+            } else {
+                stopListeningAndFlush()
+            }
             pickToFixGen.incrementAndGet()
             val precedingTail = readPrecedingTail()
             uiState.update {
@@ -715,6 +859,7 @@ class BikolpoImeService :
             evaluateAutoCapitalization()
         } else {
             commitPhoneticBufferToIc()
+            voiceCoordinator.setTypingComposingActive(false)
             suppressPickToFixUntilMs = 0L
             uiState.update {
                 it.copy(
@@ -856,6 +1001,9 @@ class BikolpoImeService :
 
     private fun handleSelectLanguage(targetCode: String) {
         commitPhoneticBufferToIc()
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
+        voiceSessionCommittedChars = 0
 
         val wasListening = uiState.value.isListening ||
             uiState.value.isPreparingVoice ||
@@ -935,6 +1083,13 @@ class BikolpoImeService :
     }
 
     private fun handleTalkToggle() {
+        if (uiState.value.mode == KeyboardMode.TYPING &&
+            (uiState.value.isListening || uiState.value.isPreparingVoice)
+        ) {
+            stopListeningAndFlush()
+            return
+        }
+
         if (uiState.value.mode == KeyboardMode.TYPING) {
             commitPhoneticBufferToIc()
             uiState.update {
@@ -1006,6 +1161,11 @@ class BikolpoImeService :
     private fun startListening(lang: String, preparingLabel: String? = null) {
         idleUnloadJob?.cancel()
         idleUnloadJob = null
+        punctuationIdleUnloadJob?.cancel()
+        punctuationIdleUnloadJob = null
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
+        voiceSessionCommittedChars = 0
         restartJob?.cancel()
         restartJob = null
         listeningJob?.cancel()
@@ -1013,6 +1173,9 @@ class BikolpoImeService :
 
         val listeningId = activeListeningId.incrementAndGet()
         val initialGen = sessionGeneration.incrementAndGet()
+        voiceCoordinator.resetForNewSession()
+        val zeroDuckScratch = FloatArray(AudioCaptureStreamer.CHUNK_SAMPLES * 2)
+
         uiState.update {
             it.copy(
                 isPreparingVoice = true,
@@ -1025,6 +1188,7 @@ class BikolpoImeService :
 
         amplitudeJob = serviceScope.launch {
             audioStreamer.amplitude.collect { amp ->
+                voiceCoordinator.recordAudioFrameAmplitude(amp)
                 uiState.update { it.copy(amplitude = amp) }
             }
         }
@@ -1043,6 +1207,7 @@ class BikolpoImeService :
                 )
 
                 if (listeningId != activeListeningId.get()) return@launch
+                voiceCoordinator.resetSilenceTimer()
                 uiState.update {
                     it.copy(
                         isPreparingVoice = false,
@@ -1053,8 +1218,24 @@ class BikolpoImeService :
 
                 audioStreamer.stream(isolationMode = isolationMode) { pcm, len ->
                     if (listeningId != activeListeningId.get()) return@stream
+                    if (voiceCoordinator.shouldAutoSleepForSilence(
+                            isListening = uiState.value.isListening,
+                            mode = uiState.value.mode
+                        )
+                    ) {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (listeningId == activeListeningId.get()) {
+                                stopListeningAndFlush()
+                            }
+                        }
+                        return@stream
+                    }
+
                     val currentGen = sessionGeneration.get()
-                    val events = voiceEngine.pushAudio(pcm, len, currentGen)
+                    val epochAtCapture = voiceCoordinator.currentEpoch()
+                    val framePcm = voiceCoordinator.filterPcmForDucking(pcm, len, zeroDuckScratch)
+                    val events = voiceEngine.pushAudio(framePcm, len, currentGen)
+
                     if (events.isNotEmpty() &&
                         listeningId == activeListeningId.get() &&
                         currentGen == sessionGeneration.get()
@@ -1063,7 +1244,37 @@ class BikolpoImeService :
                             if (listeningId == activeListeningId.get() &&
                                 currentGen == sessionGeneration.get()
                             ) {
-                                applyVoiceEventsToInputConnection(events)
+                                when (
+                                    val result = voiceCoordinator.onIncomingVoiceEvents(
+                                        events = events,
+                                        capturedEpoch = epochAtCapture
+                                    )
+                                ) {
+                                    SimultaneousVoiceCoordinator.VoiceDispatchResult.DropStale,
+                                    SimultaneousVoiceCoordinator.VoiceDispatchResult.Held -> Unit
+                                    is SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit -> {
+                                        if (result.finalizeTypingBufferFirst && phoneticBuffer.state().isActive) {
+                                            commitPhoneticBufferToIc()
+                                        }
+                                        applyVoiceEventsToInputConnection(result.events)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (listeningId == activeListeningId.get() &&
+                        currentGen == sessionGeneration.get()
+                    ) {
+                        val drained = voiceCoordinator.drainReleasedHeldEvents()
+                        if (drained != null) {
+                            withContext(Dispatchers.Main.immediate) {
+                                if (listeningId == activeListeningId.get() &&
+                                    currentGen == sessionGeneration.get()
+                                ) {
+                                    if (drained.finalizeTypingBufferFirst && phoneticBuffer.state().isActive) {
+                                        commitPhoneticBufferToIc()
+                                    }
+                                    applyVoiceEventsToInputConnection(drained.events)
+                                }
                             }
                         }
                     }
@@ -1092,6 +1303,7 @@ class BikolpoImeService :
         languageSwitchJob = null
         activeListeningId.incrementAndGet()
         sessionGeneration.incrementAndGet()
+        voiceCoordinator.bumpEpoch()
         restartJob?.cancel()
         restartJob = null
         listeningJob?.cancel()
@@ -1109,6 +1321,7 @@ class BikolpoImeService :
         }
 
         if (!wasActive) {
+            recordImeEdit()
             currentInputConnection?.finishComposingText()
             composingLength = 0
             return
@@ -1120,27 +1333,47 @@ class BikolpoImeService :
     }
 
     private suspend fun flushAndFinishComposing() {
+        punctuationPauseTimerJob?.cancel()
         val remaining = try {
             voiceEngine.finishSession()
         } catch (_: Exception) {
             emptyList()
         }
-        if (remaining.isNotEmpty()) {
-            applyVoiceEventsToInputConnection(remaining)
+        if (remaining.isNotEmpty() && !hasActiveEditorSelection(currentInputConnection)) {
+            applyVoiceEventsToInputConnection(remaining, allowSchedulePunctuation = false)
         }
-        currentInputConnection?.finishComposingText()
+        recordImeEdit()
+        if (!hasActiveEditorSelection(currentInputConnection)) {
+            currentInputConnection?.finishComposingText()
+        }
+        voiceCoordinator.onVoicePartialApplied(false)
         composingLength = 0
+        runAutoPunctuationPass(isFinalStopOrPause = true)
+        scheduleIdlePunctuationUnload()
         refreshPickToFix()
     }
 
-    private fun applyVoiceEventsToInputConnection(events: List<VoiceRecognitionEvent>) {
+    private fun hasActiveEditorSelection(ic: InputConnection?): Boolean {
+        if (editorSelectionActive) return true
+        return ic != null && !ic.getSelectedText(0).isNullOrEmpty()
+    }
+
+    private fun applyVoiceEventsToInputConnection(
+        events: List<VoiceRecognitionEvent>,
+        allowSchedulePunctuation: Boolean = true
+    ) {
         val ic = currentInputConnection ?: return
+        if (hasActiveEditorSelection(ic)) return
         val blockOffensive = preferences.isBlockOffensiveWordsEnabled()
+        var committedInBatch = false
+        var sawEndOfUtterance = false
         for (event in events) {
             when (event) {
                 is VoiceRecognitionEvent.Commit -> {
                     val committedBefore = getCommittedTextBeforeComposing(ic, 120)
-                    val safeText = OffensiveWordFilter.maskPhrase(event.text, blockOffensive)
+                    val safeText = AutoPunctuationEngine.normalizeBasicAsrPunctuation(
+                        OffensiveWordFilter.maskPhrase(event.text, blockOffensive)
+                    )
                     val prepared = prepareVoiceSegment(ic, safeText, event.joinFirst)
                     if (prepared.isNotEmpty()) {
                         learnCommittedPhraseTransitions(
@@ -1148,20 +1381,183 @@ class BikolpoImeService :
                             committedPhrase = event.text,
                             language = preferences.getLanguage()
                         )
+                        recordImeEdit()
                         ic.commitText(prepared, 1)
+                        voiceSessionCommittedChars =
+                            (voiceSessionCommittedChars + prepared.length).coerceAtMost(AUTO_PUNCT_WINDOW_CHARS)
+                        committedInBatch = true
                     } else if (composingLength > 0) {
+                        recordImeEdit()
                         ic.setComposingText("", 1)
                     }
                     composingLength = 0
+                    voiceCoordinator.onVoicePartialApplied(false)
                 }
                 is VoiceRecognitionEvent.Partial -> {
-                    val safeText = OffensiveWordFilter.maskPhrase(event.text, blockOffensive)
+                    val safeText = AutoPunctuationEngine.normalizeBasicAsrPunctuation(
+                        OffensiveWordFilter.maskPhrase(event.text, blockOffensive)
+                    )
                     val prepared = prepareVoiceSegment(ic, safeText, event.joinFirst)
+                    if (prepared.isNotEmpty()) {
+                        punctuationPauseTimerJob?.cancel()
+                    }
+                    recordImeEdit()
                     ic.setComposingText(prepared, 1)
                     composingLength = prepared.length
+                    voiceCoordinator.onVoicePartialApplied(prepared.isNotEmpty())
                 }
-                is VoiceRecognitionEvent.EndOfUtterance -> Unit
+                is VoiceRecognitionEvent.EndOfUtterance -> {
+                    sawEndOfUtterance = true
+                }
             }
+        }
+        if (allowSchedulePunctuation && (committedInBatch || sawEndOfUtterance)) {
+            scheduleAutoPunctuation(isFinalStopOrPause = false)
+            schedulePunctuationPauseTimer()
+        }
+    }
+
+    private fun canRunAutoPunctuationNow(): Boolean {
+        val lang = preferences.getLanguage()
+        if (!preferences.isAutoPunctuationEnabled()) return false
+        if (!AutoPunctuationEngine.isLanguageSupported(lang)) return false
+        if (!voicePackManager.isPunctuationReady()) return false
+        if (isPersonalizedLearningBlocked(currentInputEditorInfo)) return false
+        if (voiceSessionCommittedChars <= 0) return false
+        if (editorSelectionActive) return false
+        if (phoneticBuffer.state().isActive) return false
+        if (uiState.value.pickToFix != null) return false
+        return true
+    }
+
+    private fun scheduleAutoPunctuation(isFinalStopOrPause: Boolean) {
+        if (!canRunAutoPunctuationNow()) return
+        pendingPunctuationRequested = true
+        if (isFinalStopOrPause) {
+            pendingPunctuationFinal = true
+        }
+        if (punctuationJob?.isActive == true) return
+        punctuationJob = serviceScope.launch {
+            while (pendingPunctuationRequested) {
+                val finalFlag = pendingPunctuationFinal
+                pendingPunctuationRequested = false
+                pendingPunctuationFinal = false
+                runAutoPunctuationPass(isFinalStopOrPause = finalFlag)
+            }
+        }
+    }
+
+    private fun schedulePunctuationPauseTimer() {
+        punctuationPauseTimerJob?.cancel()
+        if (!uiState.value.isListening ||
+            !preferences.isAutoPunctuationEnabled() ||
+            !preferences.isAutoPunctuationEndSentenceEnabled()
+        ) {
+            return
+        }
+        punctuationPauseTimerJob = serviceScope.launch {
+            delay(AUTO_PUNCT_PAUSE_END_MS)
+            if (uiState.value.isListening &&
+                canRunAutoPunctuationNow() &&
+                preferences.isAutoPunctuationEndSentenceEnabled()
+            ) {
+                scheduleAutoPunctuation(isFinalStopOrPause = true)
+            }
+        }
+    }
+
+    private suspend fun runAutoPunctuationPass(isFinalStopOrPause: Boolean) {
+        if (!canRunAutoPunctuationNow()) return
+        val ic = currentInputConnection ?: return
+        if (!ic.getSelectedText(0).isNullOrEmpty()) return
+
+        val beforeCommitted = getCommittedTextBeforeComposing(ic, AUTO_PUNCT_WINDOW_CHARS)
+        val window = AutoPunctuationEngine.extractWindowForPunctuation(
+            beforeCursor = beforeCommitted,
+            sessionCommittedChars = voiceSessionCommittedChars,
+            maxChars = AUTO_PUNCT_WINDOW_CHARS,
+            maxWords = AUTO_PUNCT_WINDOW_WORDS
+        ) ?: return
+
+        val snapshotEpoch = voiceCoordinator.currentEpoch()
+        val lang = preferences.getLanguage()
+        val autoEndSentence = preferences.isAutoPunctuationEndSentenceEnabled()
+
+        val startedAtMs = SystemClock.elapsedRealtime()
+        val restoredCore = autoPunctuationEngine.punctuate(
+            text = window.coreText,
+            language = lang,
+            onnxModelFile = voicePackManager.getPunctuationModelFile(),
+            spmModelFile = voicePackManager.getPunctuationTokenizerFile(),
+            autoEndSentence = autoEndSentence,
+            isFinalStopOrPause = isFinalStopOrPause,
+            startsAtSentenceBoundary = window.startsAtSentenceBoundary
+        )
+        if (BuildConfig.DEBUG) {
+            val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+            Log.d(
+                "BikolpoPunct",
+                "lang=$lang words=${window.coreText.split(' ').size} final=$isFinalStopOrPause elapsed=${elapsedMs}ms"
+            )
+        }
+        resetPunctuationIdleTimer()
+
+        val replacement = window.leadingWhitespace + restoredCore + window.trailingWhitespace
+        if (replacement == window.targetSegment) return
+
+        // Guard retroactive InputConnection updates against manual typing, backspace, or cursor jumps.
+        if (!voiceCoordinator.isEpochCurrent(snapshotEpoch)) return
+        if (phoneticBuffer.state().isActive) return
+
+        val liveIc = currentInputConnection ?: return
+        if (hasActiveEditorSelection(liveIc)) return
+        if (uiState.value.pickToFix != null) return
+
+        val liveComposingLen = composingLength.coerceAtLeast(0)
+        if (liveComposingLen == 0) {
+            val liveBefore = liveIc.getTextBeforeCursor(window.targetSegment.length + 8, 0)
+                ?.toString()
+                .orEmpty()
+            if (!liveBefore.endsWith(window.targetSegment)) return
+
+            recordImeEdit()
+            liveIc.beginBatchEdit()
+            try {
+                liveIc.deleteSurroundingText(window.targetSegment.length, 0)
+                liveIc.commitText(replacement, 1)
+            } finally {
+                liveIc.endBatchEdit()
+            }
+        } else {
+            val fullBefore = liveIc
+                .getTextBeforeCursor(liveComposingLen + window.targetSegment.length + 12, 0)
+                ?.toString()
+                .orEmpty()
+            if (fullBefore.length < liveComposingLen) return
+            val savedPartial = fullBefore.substring(fullBefore.length - liveComposingLen)
+            val committedBeforePartial = fullBefore.substring(0, fullBefore.length - liveComposingLen)
+            if (!committedBeforePartial.endsWith(window.targetSegment)) return
+
+            recordImeEdit()
+            liveIc.beginBatchEdit()
+            try {
+                liveIc.setComposingText("", 1)
+                liveIc.deleteSurroundingText(window.targetSegment.length, 0)
+                liveIc.commitText(replacement, 1)
+                liveIc.setComposingText(savedPartial, 1)
+            } finally {
+                liveIc.endBatchEdit()
+            }
+        }
+
+        val deltaLen = replacement.length - window.targetSegment.length
+        voiceSessionCommittedChars = (voiceSessionCommittedChars + deltaLen)
+            .coerceIn(0, AUTO_PUNCT_WINDOW_CHARS)
+    }
+
+    private fun resetPunctuationIdleTimer() {
+        if (autoPunctuationEngine.isLoaded()) {
+            scheduleIdlePunctuationUnload()
         }
     }
 
@@ -1307,7 +1703,12 @@ class BikolpoImeService :
         val state = uiState.value
         val lang = state.activeLanguage
         val isPhoneticActive = isPhoneticTypingActive(state)
+        val directive = prepareForManualKey(
+            becomesTypingComposing = isPhoneticActive,
+            isTypingCommit = false
+        )
 
+        recordImeEdit()
         if (isPhoneticActive) {
             phoneticBuffer.setLanguage(lang)
             val next = phoneticBuffer.pushChar(ch)
@@ -1340,6 +1741,10 @@ class BikolpoImeService :
             uiState.update { it.copy(nextWordSuggestions = emptyList()) }
         }
 
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
+        }
+
         if (uiState.value.shiftMode == ShiftMode.SINGLE) {
             uiState.update { it.copy(shiftMode = ShiftMode.OFF) }
         }
@@ -1352,10 +1757,12 @@ class BikolpoImeService :
 
     private fun handleShortcutClick(phrase: String) {
         if (phrase.isEmpty()) return
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
         val ic = currentInputConnection ?: return
 
         val isPhoneticBuffering = isPhoneticTypingActive(uiState.value)
 
+        recordImeEdit()
         if (isPhoneticBuffering && phoneticBuffer.state().isActive) {
             val committedBefore = getCommittedTextBeforeComposing(ic, 120)
             phoneticBuffer.clear()
@@ -1376,6 +1783,9 @@ class BikolpoImeService :
             ic.commitText(toInsert, 1)
         }
 
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
+        }
         composingLength = 0
         uiState.update {
             it.copy(
@@ -1512,8 +1922,40 @@ class BikolpoImeService :
         }
     }
 
+    private fun handleToggleEmoji() {
+        if (uiState.value.isEmojiPanelOpen) {
+            handleCloseEmoji()
+        } else {
+            handleOpenEmoji()
+        }
+    }
+
     private fun handleCloseEmoji() {
         uiState.update { it.copy(isEmojiPanelOpen = false) }
+    }
+
+    private fun handleVoicePunctuationClick(mark: String) {
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
+        val ic = currentInputConnection ?: return
+        recordImeEdit()
+        ic.finishComposingText()
+        composingLength = 0
+        val before = ic.getTextBeforeCursor(16, 0)?.toString()
+        val edit = VoicePunctuationHelper.planPunctuationEdit(before, mark)
+        ic.beginBatchEdit()
+        try {
+            if (edit.deleteBefore > 0) {
+                ic.deleteSurroundingText(edit.deleteBefore, 0)
+            }
+            ic.commitText(edit.commitText, 1)
+        } finally {
+            ic.endBatchEdit()
+        }
+        lastManualSpaceTapTimeMs = 0L
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
+        }
+        refreshPrecedingScriptChar()
     }
 
     private fun handleEmojiClick(emoji: String) {
@@ -1526,11 +1968,13 @@ class BikolpoImeService :
 
     private fun handleEmojiSuggestionClick(emoji: String) {
         if (emoji.isEmpty()) return
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
         val ic = currentInputConnection ?: return
         preferences.recordRecentEmoji(emoji)
 
         val isPhoneticBuffering = isPhoneticTypingActive(uiState.value)
 
+        recordImeEdit()
         if (isPhoneticBuffering && phoneticBuffer.state().isActive) {
             val committedBefore = getCommittedTextBeforeComposing(ic, 120)
             phoneticBuffer.clear()
@@ -1551,6 +1995,9 @@ class BikolpoImeService :
             ic.commitText(toInsert, 1)
         }
 
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
+        }
         composingLength = 0
         uiState.update {
             it.copy(
@@ -1570,12 +2017,17 @@ class BikolpoImeService :
     private fun handleRawEnglishChipSelection() {
         val raw = phoneticBuffer.state().asciiBuffer
         if (raw.isEmpty()) return
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
         val ic = currentInputConnection ?: return
         val committedBefore = getCommittedTextBeforeComposing(ic, 120)
         // Never pollute Bangla phonetic rankings when user explicitly chooses the raw English word.
         phoneticBuffer.clear()
         learnCommittedWordTransition(committedBefore, raw, preferences.getLanguage())
+        recordImeEdit()
         ic.commitText("$raw ", 1)
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
+        }
         composingLength = 0
         uiState.update {
             it.copy(
@@ -1591,6 +2043,7 @@ class BikolpoImeService :
     }
 
     private fun handleTypingCandidateSelection(word: String) {
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
         val ic = currentInputConnection ?: return
         val activeLang = uiState.value.activeLanguage
         if (activeLang == BikolpoPreferences.LANG_EN) {
@@ -1599,6 +2052,7 @@ class BikolpoImeService :
             val selected = ic.getSelectedText(0)?.toString()
             val plan = planEnglishWordReplacement(before, after, selected, word)
 
+            recordImeEdit()
             ic.beginBatchEdit()
             try {
                 if (plan.deleteBefore > 0 || plan.deleteAfter > 0) {
@@ -1609,6 +2063,9 @@ class BikolpoImeService :
                 ic.endBatchEdit()
             }
 
+            if (directive.bumpedEpoch) {
+                restartVoiceSegmentIfListening()
+            }
             if (!isPersonalizedLearningBlocked(currentInputEditorInfo) &&
                 !(preferences.isBlockOffensiveWordsEnabled() && OffensiveWordFilter.isOffensive(word))
             ) {
@@ -1639,11 +2096,15 @@ class BikolpoImeService :
             phoneticBuffer.clear()
             word
         }
+        recordImeEdit()
         if (chosen.isNotEmpty()) {
             learnCommittedWordTransition(committedBefore, chosen, preferences.getLanguage())
             ic.commitText("$chosen ", 1)
         } else {
             ic.finishComposingText()
+        }
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
         }
         composingLength = 0
         uiState.update {
@@ -1660,6 +2121,7 @@ class BikolpoImeService :
 
     private fun handleNextWordClick(word: String) {
         if (word.isEmpty()) return
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
         val ic = currentInputConnection ?: return
         val textBefore = ic.getTextBeforeCursor(120, 0)?.toString().orEmpty()
         val (prev3, prev2, prev1) = extractPreviousWordsForPrediction(textBefore)
@@ -1667,7 +2129,11 @@ class BikolpoImeService :
             typingEngine.recordNextWord(prev3, prev2, prev1, word, preferences.getLanguage())
         }
         val toInsert = if (needsLeadingSpace(textBefore)) " $word " else "$word "
+        recordImeEdit()
         ic.commitText(toInsert, 1)
+        if (directive.bumpedEpoch) {
+            restartVoiceSegmentIfListening()
+        }
         composingLength = 0
         uiState.update {
             it.copy(
@@ -1878,8 +2344,10 @@ class BikolpoImeService :
 
     private fun commitPhoneticBufferToIc() {
         val committed = phoneticBuffer.commitTopOrClear()
+        voiceCoordinator.setTypingComposingActive(false)
         val ic = currentInputConnection
         if (ic != null) {
+            recordImeEdit()
             if (!committed.isNullOrEmpty()) {
                 ic.commitText(committed, 1)
             } else {
@@ -1946,6 +2414,11 @@ class BikolpoImeService :
         ) {
             val ic = currentInputConnection ?: return
             val next = phoneticBuffer.popChar()
+            val directive = prepareForManualKey(
+                becomesTypingComposing = next.isActive,
+                isTypingCommit = !next.isActive
+            )
+            recordImeEdit()
             if (next.isActive) {
                 val filtered = OffensiveWordFilter.filterSuggestions(
                     next.candidates,
@@ -1979,6 +2452,9 @@ class BikolpoImeService :
                     )
                 }
                 refreshNextWordPredictions()
+            }
+            if (directive.bumpedEpoch) {
+                restartVoiceSegmentIfListening()
             }
             refreshShortcutSuggestions()
             refreshEmojiSuggestions()
@@ -2014,9 +2490,54 @@ class BikolpoImeService :
         }
     }
 
+    private fun recordImeEdit() {
+        lastImeEditAtMs = SystemClock.uptimeMillis()
+    }
+
+    private fun prepareForManualKey(
+        becomesTypingComposing: Boolean,
+        isTypingCommit: Boolean
+    ): SimultaneousVoiceCoordinator.HandoverDirective {
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
+        voiceSessionCommittedChars = 0
+        val isVoiceLive = uiState.value.isListening || uiState.value.isPreparingVoice
+        val directive = voiceCoordinator.onManualKeyPreDispatch(
+            isVoiceActive = isVoiceLive,
+            becomesTypingComposing = becomesTypingComposing,
+            isTypingCommit = isTypingCommit
+        )
+        if (directive.finalizeVoicePartialBeforeKey) {
+            recordImeEdit()
+            currentInputConnection?.finishComposingText()
+            composingLength = 0
+        }
+        return directive
+    }
+
+    private fun restartVoiceSegmentIfListening() {
+        if (!uiState.value.isListening) return
+        val listeningId = activeListeningId.get()
+        val newGen = sessionGeneration.incrementAndGet()
+        val lang = preferences.getLanguage()
+        restartJob?.cancel()
+        restartJob = serviceScope.launch {
+            try {
+                val packPath = voicePackManager.getPackFile(lang).absolutePath
+                val detectorPath = voicePackManager.getDetectorFile().absolutePath
+                if (listeningId == activeListeningId.get() && newGen == sessionGeneration.get()) {
+                    voiceEngine.restartSession(lang, packPath, detectorPath, newGen)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun applyManualKeyAndResetVoiceIfListening(applyKey: (InputConnection) -> Unit) {
         val ic = currentInputConnection ?: return
+        val directive = prepareForManualKey(becomesTypingComposing = false, isTypingCommit = true)
         val activeLang = preferences.getLanguage()
+        recordImeEdit()
         if (phoneticBuffer.state().isActive) {
             val committedBefore = getCommittedTextBeforeComposing(ic, 120)
             val rawAscii = phoneticBuffer.state().asciiBuffer
@@ -2065,24 +2586,8 @@ class BikolpoImeService :
         refreshNextWordPredictions()
         evaluateAutoCapitalization()
 
-        if (!uiState.value.isListening) return
-
-        // Bump generation immediately so any in-flight native partial/commit events from
-        // before the manual key tap are dropped, then reset the native session cleanly
-        // without interrupting AudioRecord.
-        val listeningId = activeListeningId.get()
-        val newGen = sessionGeneration.incrementAndGet()
-        val lang = preferences.getLanguage()
-        restartJob?.cancel()
-        restartJob = serviceScope.launch {
-            try {
-                val packPath = voicePackManager.getPackFile(lang).absolutePath
-                val detectorPath = voicePackManager.getDetectorFile().absolutePath
-                if (listeningId == activeListeningId.get() && newGen == sessionGeneration.get()) {
-                    voiceEngine.restartSession(lang, packPath, detectorPath, newGen)
-                }
-            } catch (_: Exception) {
-            }
+        if (directive.bumpedEpoch || uiState.value.isListening) {
+            restartVoiceSegmentIfListening()
         }
     }
 
@@ -2175,6 +2680,11 @@ class BikolpoImeService :
 
         pickToFixGen.incrementAndGet()
         suppressPickToFixUntilMs = SystemClock.uptimeMillis() + PICK_TO_FIX_SUPPRESS_MS
+        if (uiState.value.isListening || uiState.value.isPreparingVoice) {
+            voiceCoordinator.bumpEpoch()
+        }
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
 
         ic.beginBatchEdit()
         try {
@@ -2241,6 +2751,11 @@ class BikolpoImeService :
 
         pickToFixGen.incrementAndGet()
         suppressPickToFixUntilMs = SystemClock.uptimeMillis() + PICK_TO_FIX_SUPPRESS_MS
+        if (uiState.value.isListening || uiState.value.isPreparingVoice) {
+            voiceCoordinator.bumpEpoch()
+        }
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
 
         ic.beginBatchEdit()
         try {
@@ -2288,6 +2803,11 @@ class BikolpoImeService :
     private fun handlePickToFixType() {
         val current = uiState.value.pickToFix ?: return
         pickToFixGen.incrementAndGet()
+        if (uiState.value.isListening || uiState.value.isPreparingVoice) {
+            voiceCoordinator.bumpEpoch()
+        }
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
 
         val wordHasBangla = current.originalWord.any { isBanglaWordChar(it) }
         val wordHasAsciiLetter = current.originalWord.any { it in 'a'..'z' || it in 'A'..'Z' }
@@ -2637,6 +3157,16 @@ class BikolpoImeService :
         }
     }
 
+    private fun scheduleIdlePunctuationUnload() {
+        punctuationIdleUnloadJob?.cancel()
+        punctuationIdleUnloadJob = serviceScope.launch {
+            delay(AutoPunctuationEngine.IDLE_UNLOAD_TIMEOUT_MS)
+            if (!uiState.value.isListening && !uiState.value.isPreparingVoice) {
+                autoPunctuationEngine.unload()
+            }
+        }
+    }
+
     private fun hasMicrophonePermission(): Boolean =
         ContextCompat.checkSelfPermission(
             this,
@@ -2645,8 +3175,12 @@ class BikolpoImeService :
 
     companion object {
         private const val IDLE_UNLOAD_TIMEOUT_MS = 60_000L
+        private const val AUTO_PUNCT_WINDOW_CHARS = 450
+        private const val AUTO_PUNCT_WINDOW_WORDS = 55
+        private const val AUTO_PUNCT_PAUSE_END_MS = 1_800L
         private const val DOUBLE_TAP_WINDOW_MS = 350L
         private const val DOUBLE_SPACE_WINDOW_MS = 350L
+        private const val EXTERNAL_CURSOR_WINDOW_MS = 140L
         private const val PICK_TO_FIX_SUPPRESS_MS = 300L
         private const val QUICK_PASTE_WINDOW_MS = 60_000L
         private const val IME_NAV_BAR_MIN_DP = 48f

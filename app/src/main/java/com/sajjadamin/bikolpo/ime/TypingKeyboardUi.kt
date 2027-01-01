@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +77,36 @@ enum class SymbolLayer {
     SYMBOLS_2
 }
 
+internal val LocalKeyboardHapticEnabled = staticCompositionLocalOf { true }
+
+object TypingLongPressSymbols {
+    private val ROW2_SYMBOLS = mapOf(
+        'a' to "@",
+        's' to "#",
+        'd' to "$",
+        'f' to "%",
+        'g' to "&",
+        'h' to "-",
+        'j' to "+",
+        'k' to "(",
+        'l' to ")"
+    )
+    private val ROW3_SYMBOLS = mapOf(
+        'z' to "!",
+        'x' to "\"",
+        'c' to "'",
+        'v' to ":",
+        'b' to ";",
+        'n' to "/",
+        'm' to "?"
+    )
+
+    fun symbolForLetter(ch: Char): String? {
+        val lower = ch.lowercaseChar()
+        return ROW2_SYMBOLS[lower] ?: ROW3_SYMBOLS[lower]
+    }
+}
+
 @Composable
 fun TypingKeyboardBody(
     activeLanguage: String,
@@ -91,6 +122,7 @@ fun TypingKeyboardBody(
     imeAction: Int,
     suggestionStripHeight: Dp,
     showEmojiKey: Boolean = true,
+    showLongPressSymbols: Boolean = true,
     hapticEnabled: Boolean = true,
     onRawEnglishChipClick: () -> Unit,
     onShortcutClick: (String) -> Unit,
@@ -148,6 +180,7 @@ fun TypingKeyboardBody(
                     shiftMode = shiftMode,
                     imeAction = imeAction,
                     showEmojiKey = showEmojiKey,
+                    showLongPressSymbols = showLongPressSymbols,
                     hapticEnabled = hapticEnabled,
                     onLetterClick = onLetterClick,
                     onSymbolClick = onSymbolClick,
@@ -526,6 +559,7 @@ private fun ColumnScope.AlphabetGrid(
     shiftMode: ShiftMode,
     imeAction: Int,
     showEmojiKey: Boolean,
+    showLongPressSymbols: Boolean,
     hapticEnabled: Boolean,
     onLetterClick: (Char) -> Unit,
     onSymbolClick: (String) -> Unit,
@@ -539,6 +573,7 @@ private fun ColumnScope.AlphabetGrid(
     onOpenSymbols: () -> Unit
 ) {
     val palette = LocalKeyboardPalette.current
+    val hintColor = palette.textPrimary.copy(alpha = 0.45f)
     val row1Letters = remember { listOf('q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p') }
     val row1Digits = langSpec.digits
     val row2Letters = remember { listOf('a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l') }
@@ -554,7 +589,7 @@ private fun ColumnScope.AlphabetGrid(
     ) {
         row1Letters.forEachIndexed { idx, ch ->
             val displayChar = if (upper) ch.uppercaseChar() else ch
-            val hintDigit = row1Digits[idx]
+            val hintDigit = if (showLongPressSymbols) row1Digits[idx] else null
             val label = displayChar.toString()
             KeyCapBox(
                 modifier = Modifier
@@ -564,16 +599,18 @@ private fun ColumnScope.AlphabetGrid(
                 previewLabel = label,
                 longPressPreviewLabel = hintDigit,
                 onTap = { onLetterClick(displayChar) },
-                onLongPress = { onSymbolClick(hintDigit) }
+                onLongPress = if (hintDigit != null) ({ onSymbolClick(hintDigit) }) else null
             ) {
-                Text(
-                    text = hintDigit,
-                    color = palette.textMuted,
-                    fontSize = 9.sp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 2.dp, end = 4.dp)
-                )
+                if (hintDigit != null) {
+                    Text(
+                        text = hintDigit,
+                        color = hintColor,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 4.dp)
+                    )
+                }
                 Text(
                     text = label,
                     color = palette.textPrimary,
@@ -585,7 +622,7 @@ private fun ColumnScope.AlphabetGrid(
         }
     }
 
-    // Row 2: a-l centered
+    // Row 2: a-l centered with optional long-press symbols
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -596,14 +633,27 @@ private fun ColumnScope.AlphabetGrid(
         row2Letters.forEach { ch ->
             val displayChar = if (upper) ch.uppercaseChar() else ch
             val label = displayChar.toString()
+            val hintSym = if (showLongPressSymbols) TypingLongPressSymbols.symbolForLetter(ch) else null
             KeyCapBox(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
                 containerColor = palette.keySurface,
                 previewLabel = label,
-                onTap = { onLetterClick(displayChar) }
+                longPressPreviewLabel = hintSym,
+                onTap = { onLetterClick(displayChar) },
+                onLongPress = if (hintSym != null) ({ onSymbolClick(hintSym) }) else null
             ) {
+                if (hintSym != null) {
+                    Text(
+                        text = hintSym,
+                        color = hintColor,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 4.dp)
+                    )
+                }
                 Text(
                     text = label,
                     color = palette.textPrimary,
@@ -629,7 +679,7 @@ private fun ColumnScope.AlphabetGrid(
             ShiftMode.CAPS_LOCK -> palette.accent
         }
         val shiftFg = when (shiftMode) {
-            ShiftMode.OFF -> palette.textPrimary
+            ShiftMode.OFF -> palette.onFunctionKey
             ShiftMode.SINGLE -> palette.onActionContainer
             ShiftMode.CAPS_LOCK -> palette.onAccent
         }
@@ -658,14 +708,27 @@ private fun ColumnScope.AlphabetGrid(
         row3Letters.forEach { ch ->
             val displayChar = if (upper) ch.uppercaseChar() else ch
             val label = displayChar.toString()
+            val hintSym = if (showLongPressSymbols) TypingLongPressSymbols.symbolForLetter(ch) else null
             KeyCapBox(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
                 containerColor = palette.keySurface,
                 previewLabel = label,
-                onTap = { onLetterClick(displayChar) }
+                longPressPreviewLabel = hintSym,
+                onTap = { onLetterClick(displayChar) },
+                onLongPress = if (hintSym != null) ({ onSymbolClick(hintSym) }) else null
             ) {
+                if (hintSym != null) {
+                    Text(
+                        text = hintSym,
+                        color = hintColor,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 4.dp)
+                    )
+                }
                 Text(
                     text = label,
                     color = palette.textPrimary,
@@ -1149,15 +1212,21 @@ internal fun EmojiSwitchKeyCap(
     onClick: () -> Unit
 ) {
     val palette = LocalKeyboardPalette.current
+    val resolvedBg = containerColor ?: palette.functionKeySurface
+    val iconTint = if (resolvedBg == palette.functionKeySurface) {
+        palette.onFunctionKey
+    } else {
+        palette.textPrimary
+    }
     KeyCapBox(
         modifier = modifier,
-        containerColor = containerColor ?: palette.functionKeySurface,
+        containerColor = resolvedBg,
         onTap = onClick
     ) {
         Icon(
             imageVector = Icons.Rounded.SentimentSatisfiedAlt,
             contentDescription = "Emoji",
-            tint = palette.textPrimary,
+            tint = iconTint,
             modifier = Modifier
                 .size(19.dp)
                 .align(Alignment.Center)
@@ -1276,15 +1345,22 @@ internal fun HoldToRepeatKeyBox(
     val scope = rememberCoroutineScope()
     val currentOnStep by rememberUpdatedState(onStep)
     var pressed by remember { mutableStateOf(false) }
+    val baseShadow = if (palette.isDark || !palette.showKeyBorders || pressed) 0.dp else 1.dp
 
     Box(
         modifier = modifier
-            .shadow(if (palette.isDark || pressed) 0.dp else 1.dp, RoundedCornerShape(8.dp))
+            .shadow(baseShadow, RoundedCornerShape(8.dp))
             .clip(RoundedCornerShape(8.dp))
             .background(
                 if (pressed) palette.keySurface else (containerColor ?: palette.functionKeySurface)
             )
-            .border(0.5.dp, borderColor ?: palette.keyBorder, RoundedCornerShape(8.dp))
+            .then(
+                if (palette.showKeyBorders) {
+                    Modifier.border(0.5.dp, borderColor ?: palette.keyBorder, RoundedCornerShape(8.dp))
+                } else {
+                    Modifier
+                }
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -1320,7 +1396,7 @@ internal fun RowScope.RepeatBackspaceKey(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.Backspace,
             contentDescription = "Delete",
-            tint = palette.textPrimary,
+            tint = palette.onFunctionKey,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -1340,6 +1416,8 @@ internal fun KeyCapBox(
 ) {
     val palette = LocalKeyboardPalette.current
     val previewController = LocalKeyPreviewController.current
+    val hapticEnabled = LocalKeyboardHapticEnabled.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
@@ -1349,9 +1427,10 @@ internal fun KeyCapBox(
     var keyCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     val resolvedBorder = borderColor ?: palette.keyBorder
-    val resolvedShadow = elevation ?: if (palette.isDark || pressed) 0.dp else 1.dp
+    val resolvedShadow = elevation ?: if (palette.isDark || !palette.showKeyBorders || pressed) 0.dp else 1.dp
     val resolvedBg = if (pressed) {
         if (containerColor == palette.accent) containerColor.copy(alpha = 0.82f)
+        else if (containerColor == palette.functionKeySurface) palette.keySurface
         else palette.functionKeySurface
     } else {
         containerColor
@@ -1363,8 +1442,14 @@ internal fun KeyCapBox(
             .shadow(resolvedShadow, RoundedCornerShape(8.dp))
             .clip(RoundedCornerShape(8.dp))
             .background(resolvedBg)
-            .border(0.5.dp, resolvedBorder, RoundedCornerShape(8.dp))
-            .pointerInput(onLongPress != null) {
+            .then(
+                if (palette.showKeyBorders) {
+                    Modifier.border(0.5.dp, resolvedBorder, RoundedCornerShape(8.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .pointerInput(onLongPress != null, hapticEnabled) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     pressed = true
@@ -1376,6 +1461,9 @@ internal fun KeyCapBox(
                         scope.launch {
                             delay(380L)
                             longPressed = true
+                            if (hapticEnabled) {
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
                             currentLongPreviewLabel?.let { altLbl ->
                                 previewController?.updateLabel(altLbl)
                             }

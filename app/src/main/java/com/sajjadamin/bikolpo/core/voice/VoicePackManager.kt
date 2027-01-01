@@ -27,6 +27,7 @@ import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
@@ -36,8 +37,24 @@ data class VoiceManifest(
     @SerializedName("schema_version") val schemaVersion: Int,
     @SerializedName("updated_at") val updatedAt: String,
     @SerializedName("shared_detector") val sharedDetector: DetectorSpec,
-    @SerializedName("languages") val languages: List<LanguagePackSpec>
+    @SerializedName("languages") val languages: List<LanguagePackSpec>,
+    @SerializedName("punctuation_pack") val punctuationPack: PunctuationPackSpec? = null
 )
+
+data class PunctuationPackFileSpec(
+    @SerializedName("filename") val filename: String,
+    @SerializedName("url") val url: String,
+    @SerializedName("size_bytes") val sizeBytes: Long,
+    @SerializedName("sha256") val sha256: String? = null
+)
+
+data class PunctuationPackSpec(
+    @SerializedName("version") val version: Int,
+    @SerializedName("model") val model: PunctuationPackFileSpec,
+    @SerializedName("tokenizer") val tokenizer: PunctuationPackFileSpec
+) {
+    fun totalDownloadBytes(): Long = (model.sizeBytes + tokenizer.sizeBytes).coerceAtLeast(0L)
+}
 
 data class DetectorSpec(
     @SerializedName("version") val version: Int,
@@ -105,6 +122,9 @@ class VoicePackManager(
     private val _packStates = MutableStateFlow<Map<String, VoicePackState>>(emptyMap())
     val packStates: StateFlow<Map<String, VoicePackState>> = _packStates.asStateFlow()
 
+    private val _punctuationPackState = MutableStateFlow<VoicePackState>(VoicePackState.NotDownloaded)
+    val punctuationPackState: StateFlow<VoicePackState> = _punctuationPackState.asStateFlow()
+
     init {
         voicePacksDir.mkdirs()
         refreshStates()
@@ -116,6 +136,24 @@ class VoicePackManager(
     }
 
     fun getDetectorFile(): File = File(voicePacksDir, _manifest.value.sharedDetector.filename)
+
+    fun getPunctuationDir(): File = File(voicePacksDir, PUNCTUATION_DIR_NAME)
+
+    fun getPunctuationModelFile(): File {
+        val filename = _manifest.value.punctuationPack?.model?.filename ?: DEFAULT_PUNCT_MODEL_FILENAME
+        return File(getPunctuationDir(), filename)
+    }
+
+    fun getPunctuationTokenizerFile(): File {
+        val filename = _manifest.value.punctuationPack?.tokenizer?.filename ?: DEFAULT_PUNCT_TOKENIZER_FILENAME
+        return File(getPunctuationDir(), filename)
+    }
+
+    fun isPunctuationReady(): Boolean {
+        val model = getPunctuationModelFile()
+        val tok = getPunctuationTokenizerFile()
+        return model.isFile && model.length() > 0L && tok.isFile && tok.length() > 0L
+    }
 
     fun isReady(langCode: String): Boolean {
         val spec = findLanguageSpec(langCode) ?: return false
@@ -177,6 +215,32 @@ class VoicePackManager(
             }
         }
         _packStates.value = next
+
+        val punctSpec = currentManifest.punctuationPack
+        if (activeJobs[PUNCTUATION_CALL_KEY]?.isActive == true &&
+            _punctuationPackState.value is VoicePackState.Downloading
+        ) {
+            return
+        }
+        if (punctSpec != null && isPunctuationReady()) {
+            val installedVer = versionStore.getInstalledPunctuationPackVersion().takeIf { it > 0 } ?: 1
+            val totalInstalledBytes = getPunctuationModelFile().length() + getPunctuationTokenizerFile().length()
+            _punctuationPackState.value = if (punctSpec.version > installedVer) {
+                VoicePackState.UpdateAvailable(
+                    sizeBytes = totalInstalledBytes,
+                    installedVersion = installedVer,
+                    latestVersion = punctSpec.version,
+                    downloadSizeBytes = punctSpec.totalDownloadBytes()
+                )
+            } else {
+                VoicePackState.Installed(
+                    sizeBytes = totalInstalledBytes,
+                    installedVersion = installedVer
+                )
+            }
+        } else {
+            _punctuationPackState.value = VoicePackState.NotDownloaded
+        }
     }
 
     fun downloadLanguage(langCode: String) {
@@ -289,6 +353,79 @@ class VoicePackManager(
         refreshStates()
     }
 
+    fun downloadPunctuationPack() {
+        if (activeJobs[PUNCTUATION_CALL_KEY]?.isActive == true) return
+        val job = scope.launch {
+            _punctuationPackState.value = VoicePackState.Downloading(0f)
+            try {
+                val resolvedManifest = resolveManifestWithFallback()
+                _manifest.value = resolvedManifest
+                val spec = resolvedManifest.punctuationPack ?: DEFAULT_PUNCTUATION_PACK
+
+                val totalBytes = spec.totalDownloadBytes().coerceAtLeast(1L)
+                var completedBytes = 0L
+
+                val tokFile = File(getPunctuationDir(), spec.tokenizer.filename)
+                downloadAndDecompressGz(
+                    callKey = PUNCTUATION_CALL_KEY,
+                    url = spec.tokenizer.url,
+                    destFile = tokFile,
+                    fallbackCompressedBytes = spec.tokenizer.sizeBytes,
+                    expectedSha256 = spec.tokenizer.sha256
+                ) { downloaded, _ ->
+                    val progress = ((completedBytes + downloaded).toFloat() / totalBytes.toFloat())
+                        .coerceIn(0f, 0.99f)
+                    _punctuationPackState.value = VoicePackState.Downloading(progress)
+                }
+                completedBytes += spec.tokenizer.sizeBytes
+
+                val modelFile = File(getPunctuationDir(), spec.model.filename)
+                downloadAndDecompressGz(
+                    callKey = PUNCTUATION_CALL_KEY,
+                    url = spec.model.url,
+                    destFile = modelFile,
+                    fallbackCompressedBytes = spec.model.sizeBytes,
+                    expectedSha256 = spec.model.sha256
+                ) { downloaded, _ ->
+                    val progress = ((completedBytes + downloaded).toFloat() / totalBytes.toFloat())
+                        .coerceIn(0f, 1f)
+                    _punctuationPackState.value = VoicePackState.Downloading(progress)
+                }
+
+                versionStore.setInstalledPunctuationPackVersion(spec.version)
+                _punctuationPackState.value = VoicePackState.Installed(
+                    sizeBytes = modelFile.length() + tokFile.length(),
+                    installedVersion = spec.version
+                )
+            } catch (_: CancellationException) {
+                refreshStates()
+            } catch (_: Exception) {
+                _punctuationPackState.value = VoicePackState.Error(
+                    "Couldn't download Smart Punctuation pack. Please check your connection and try again."
+                )
+            } finally {
+                activeCalls.remove(PUNCTUATION_CALL_KEY)
+                activeJobs.remove(PUNCTUATION_CALL_KEY)
+            }
+        }
+        activeJobs[PUNCTUATION_CALL_KEY] = job
+    }
+
+    fun cancelPunctuationDownload() {
+        activeCalls.remove(PUNCTUATION_CALL_KEY)?.cancel()
+        activeJobs.remove(PUNCTUATION_CALL_KEY)?.cancel()
+        refreshStates()
+    }
+
+    fun deletePunctuationPack() {
+        cancelPunctuationDownload()
+        getPunctuationModelFile().delete()
+        getPunctuationTokenizerFile().delete()
+        getPunctuationDir().takeIf { it.isDirectory && it.listFiles().isNullOrEmpty() }?.delete()
+        versionStore.clearInstalledPunctuationPackVersion()
+        refreshStates()
+    }
+
     private fun findLanguageSpec(langCode: String): LanguagePackSpec? =
         _manifest.value.languages.find { it.code == langCode }
 
@@ -314,8 +451,15 @@ class VoicePackManager(
     private fun mergeWithDefaultManifest(manifest: VoiceManifest): VoiceManifest {
         val existingCodes = manifest.languages.map { it.code }.toSet()
         val missingDefaults = DEFAULT_MANIFEST.languages.filter { it.code !in existingCodes }
-        if (missingDefaults.isEmpty()) return manifest
-        return manifest.copy(languages = manifest.languages + missingDefaults)
+        val mergedPunct = manifest.punctuationPack ?: DEFAULT_MANIFEST.punctuationPack
+        return if (missingDefaults.isEmpty() && mergedPunct == manifest.punctuationPack) {
+            manifest
+        } else {
+            manifest.copy(
+                languages = manifest.languages + missingDefaults,
+                punctuationPack = mergedPunct
+            )
+        }
     }
 
     private fun fetchRemoteManifest(): Pair<VoiceManifest, String>? {
@@ -374,6 +518,11 @@ class VoicePackManager(
             if (lang.code.isBlank() || lang.name.isBlank() || lang.version < 1) return null
             if (!isValidHttpsDownload(lang.url, lang.filename)) return null
         }
+        parsed.punctuationPack?.let { punct ->
+            if (punct.version < 1) return null
+            if (!isValidHttpsDownload(punct.model.url, punct.model.filename)) return null
+            if (!isValidHttpsDownload(punct.tokenizer.url, punct.tokenizer.filename)) return null
+        }
         return parsed
     }
 
@@ -394,12 +543,14 @@ class VoicePackManager(
         url: String,
         destFile: File,
         fallbackCompressedBytes: Long,
+        expectedSha256: String? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ) {
         if (!url.startsWith("https://", ignoreCase = true)) {
             throw IOException("Insecure download URL rejected")
         }
         voicePacksDir.mkdirs()
+        destFile.parentFile?.mkdirs()
         val tmpDir = File(voicePacksDir, ".tmp").apply { mkdirs() }
         val tmpFile = File(tmpDir, "${destFile.name}.tmp")
         if (tmpFile.exists()) tmpFile.delete()
@@ -420,6 +571,11 @@ class VoicePackManager(
                     onProgress(readBytes, total)
                 }
 
+                val expectedHex = expectedSha256?.trim()?.takeIf { it.isNotEmpty() }
+                val digest = expectedHex?.let {
+                    MessageDigest.getInstance("SHA-256")
+                }
+
                 GZIPInputStream(countingStream, 32 * 1024).use { gzIn ->
                     FileOutputStream(tmpFile).use { out ->
                         val buffer = ByteArray(32 * 1024)
@@ -427,9 +583,19 @@ class VoicePackManager(
                             coroutineContext.ensureActive()
                             val n = gzIn.read(buffer)
                             if (n < 0) break
-                            if (n > 0) out.write(buffer, 0, n)
+                            if (n > 0) {
+                                digest?.update(buffer, 0, n)
+                                out.write(buffer, 0, n)
+                            }
                         }
                         out.fd.sync()
+                    }
+                }
+
+                if (digest != null && expectedHex != null) {
+                    val actualHex = digest.digest().joinToString("") { b -> "%02x".format(b) }
+                    if (!actualHex.equals(expectedHex, ignoreCase = true)) {
+                        throw IOException("Checksum mismatch for ${destFile.name}")
                     }
                 }
             }
@@ -494,11 +660,31 @@ class VoicePackManager(
 
     companion object {
         const val VOICE_PACKS_DIR_NAME = "voice_packs"
+        const val PUNCTUATION_DIR_NAME = "punctuation"
+        const val DEFAULT_PUNCT_MODEL_FILENAME = "model_int8.onnx"
+        const val DEFAULT_PUNCT_TOKENIZER_FILENAME = "spm.model"
         const val MANIFEST_CACHE_FILE = "manifest_cache.json"
+        private const val PUNCTUATION_CALL_KEY = "__punctuation_pack__"
+
+        val DEFAULT_PUNCTUATION_PACK = PunctuationPackSpec(
+            version = 1,
+            model = PunctuationPackFileSpec(
+                filename = DEFAULT_PUNCT_MODEL_FILENAME,
+                url = "https://github.com/sajjad-amin/bikolpo-keyboard-android/releases/download/punctuation-v1/punct_47lang_int8.onnx.gz",
+                sizeBytes = 42_509_436L,
+                sha256 = "c818aba349d6e8de54e5298b119183b5a21a254e28cec0cb8fade8128902ac8b"
+            ),
+            tokenizer = PunctuationPackFileSpec(
+                filename = DEFAULT_PUNCT_TOKENIZER_FILENAME,
+                url = "https://github.com/sajjad-amin/bikolpo-keyboard-android/releases/download/punctuation-v1/punct_47lang_spm.model.gz",
+                sizeBytes = 563_480L,
+                sha256 = "1bc15b6e5fd80dfac9999582ce3efcad2ac1f7cf4e0e9769b329f5de9ca5af47"
+            )
+        )
 
         val DEFAULT_MANIFEST = VoiceManifest(
             schemaVersion = 1,
-            updatedAt = "2027-01-01T00:00:00Z",
+            updatedAt = "2027-01-02T00:00:00Z",
             sharedDetector = DetectorSpec(
                 version = 1,
                 filename = "silero_vad.onnx",
@@ -556,7 +742,8 @@ class VoicePackManager(
                     url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz",
                     sizeBytes = 31_845_582L
                 )
-            )
+            ),
+            punctuationPack = DEFAULT_PUNCTUATION_PACK
         )
 
         private fun defaultManifestClient(): OkHttpClient = OkHttpClient.Builder()

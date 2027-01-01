@@ -2,7 +2,7 @@ package com.sajjadamin.bikolpo.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light mode Gboard-style neutral surfaces & system accents
+// Light mode neutral surfaces & system accents
 val LightBackdrop = Color(0xFFECEFF1)
 val LightKeySurface = Color(0xFFFFFFFF)
 val LightKeyBorder = Color(0xFFD2D7DE)
@@ -18,7 +18,7 @@ val LightRecordingRed = Color(0xFFEA4335)
 val LightReadyGreen = Color(0xFF1E8E3E)
 val LightWarnAmber = Color(0xFFB06000)
 
-// Dark mode Gboard-style neutral surfaces & calm Material accents
+// Dark mode neutral surfaces & calm Material accents
 val DarkBackdrop = Color(0xFF1B1B1D)
 val DarkKeySurface = Color(0xFF2E3033)
 val DarkKeyBorder = Color(0xFF3C3F44)
@@ -33,3 +33,72 @@ val DarkOnBlueContainer = Color(0xFFD3E3FD)
 val DarkRecordingRed = Color(0xFFF28B82)
 val DarkReadyGreen = Color(0xFF81C995)
 val DarkWarnAmber = Color(0xFFFDD663)
+
+// Bikolpo Warm palette
+val WarmBackdrop = Color(0xFFF3E7E1)
+val WarmKeySurface = Color(0xFFFFF8F5)
+val WarmKeyBorder = Color(0xFFE2CCC2)
+val WarmFunctionKey = Color(0xFFE8D5CC)
+val WarmCanvasSurface = Color(0xFFFFF8F5)
+val WarmAccent = Color(0xFFE84A3C)
+val WarmActionContainer = Color(0xFFFADBD8)
+val WarmOnActionContainer = Color(0xFF5E140E)
+val WarmTextPrimary = Color(0xFF231815)
+val WarmTextSecondary = Color(0xFF634E47)
+val WarmTextMuted = Color(0xFF8D746B)
+
+// AMOLED Black palette
+val AmoledBackdrop = Color(0xFF000000)
+val AmoledKeySurface = Color(0xFF141414)
+val AmoledFunctionKey = Color(0xFF242424)
+val AmoledCanvasSurface = Color(0xFF0C0C0C)
+val AmoledKeyBorder = Color(0xFF2B2B2E)
+val AmoledCanvasBorder = Color(0xFF222226)
+val AmoledAccent = Color(0xFF64B5F6)
+val AmoledOnAccent = Color(0xFF041E42)
+val AmoledActionContainer = Color(0xFF1A3452)
+val AmoledOnActionContainer = Color(0xFFD6E6FF)
+val AmoledTextPrimary = Color(0xFFF1F3F4)
+val AmoledTextSecondary = Color(0xFFA8ABB0)
+val AmoledTextMuted = Color(0xFF7A7E85)
+
+// Midnight Blue palette
+val MidnightBackdrop = Color(0xFF0C1424)
+val MidnightKeySurface = Color(0xFF18253F)
+val MidnightFunctionKey = Color(0xFF121D33)
+val MidnightCanvasSurface = Color(0xFF101A2E)
+val MidnightKeyBorder = Color(0xFF2B3D63)
+val MidnightAccent = Color(0xFF5B9BFF)
+val MidnightOnAccent = Color(0xFF051B3A)
+val MidnightActionContainer = Color(0xFF1E365E)
+val MidnightOnActionContainer = Color(0xFFDCE8FF)
+val MidnightTextPrimary = Color(0xFFEAF0FA)
+val MidnightTextSecondary = Color(0xFF9CB0D4)
+val MidnightTextMuted = Color(0xFF6F84AA)
+
+// Forest Dark palette
+val ForestBackdrop = Color(0xFF0E1A14)
+val ForestKeySurface = Color(0xFF1A2D23)
+val ForestFunctionKey = Color(0xFF14231B)
+val ForestCanvasSurface = Color(0xFF112018)
+val ForestKeyBorder = Color(0xFF2C4637)
+val ForestAccent = Color(0xFF34D399)
+val ForestOnAccent = Color(0xFF05261A)
+val ForestActionContainer = Color(0xFF174130)
+val ForestOnActionContainer = Color(0xFFCFFAE7)
+val ForestTextPrimary = Color(0xFFE8F5EE)
+val ForestTextSecondary = Color(0xFF97BAA7)
+val ForestTextMuted = Color(0xFF698D79)
+
+// Soft Rose palette
+val RoseBackdrop = Color(0xFFF6E6EB)
+val RoseKeySurface = Color(0xFFFFF9FB)
+val RoseFunctionKey = Color(0xFFECD3DC)
+val RoseCanvasSurface = Color(0xFFFDF1F5)
+val RoseKeyBorder = Color(0xFFE0BFCA)
+val RoseAccent = Color(0xFFC94068)
+val RoseActionContainer = Color(0xFFF8D4E0)
+val RoseOnActionContainer = Color(0xFF571127)
+val RoseTextPrimary = Color(0xFF2B171E)
+val RoseTextSecondary = Color(0xFF6B4954)
+val RoseTextMuted = Color(0xFF987380)

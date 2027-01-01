@@ -51,6 +51,8 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -101,6 +103,8 @@ import com.sajjadamin.bikolpo.core.prefs.BikolpoPreferences
 import com.sajjadamin.bikolpo.core.prefs.HindiTypingStyle
 import com.sajjadamin.bikolpo.core.prefs.KeyboardHeightPreset
 import com.sajjadamin.bikolpo.core.prefs.UrduTypingStyle
+import com.sajjadamin.bikolpo.core.prefs.VoicePunctuationLayout
+import com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig
 import com.sajjadamin.bikolpo.ui.theme.LocalKeyboardPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -200,6 +204,46 @@ data class LastCorrectionUndo(
     val replacementWord: String
 )
 
+@Immutable
+data class VoicePunctuationEdit(
+    val deleteBefore: Int,
+    val commitText: String
+)
+
+object VoicePunctuationHelper {
+    // Right-hand ergonomic ordering: less-frequent/paired marks on left, high-frequency on right.
+    // Omit ।/. /۔ and ,/، since they already live on VoiceBottomActionRow.
+    private val BANGLA_HINDI_ENGLISH_MARKS = listOf("(", ")", "\"", ";", "/", "-", ":", "!", "?")
+    private val URDU_ARABIC_MARKS = listOf("(", ")", "\"", "؛", "/", "-", ":", "!", "؟")
+
+    private val ATTACHING_AND_SPACING_MARKS = setOf(
+        "।", ".", "۔", ",", "،", "?", "؟", "!", ":", ";", "؛", ")"
+    )
+
+    fun marksForLanguage(langCode: String): List<String> = when (langCode.trim().lowercase()) {
+        BikolpoPreferences.LANG_UR,
+        BikolpoPreferences.LANG_AR -> URDU_ARABIC_MARKS
+        else -> BANGLA_HINDI_ENGLISH_MARKS
+    }
+
+    fun planPunctuationEdit(beforeCursor: String?, mark: String): VoicePunctuationEdit {
+        if (mark !in ATTACHING_AND_SPACING_MARKS) {
+            return VoicePunctuationEdit(deleteBefore = 0, commitText = mark)
+        }
+        val before = beforeCursor.orEmpty()
+        var trailingSpaces = 0
+        var idx = before.length - 1
+        while (idx >= 0 && (before[idx] == ' ' || before[idx] == '\u00A0')) {
+            trailingSpaces++
+            idx--
+        }
+        return VoicePunctuationEdit(
+            deleteBefore = trailingSpaces,
+            commitText = "$mark "
+        )
+    }
+}
+
 data class BikolpoKeyboardUiState(
     val mode: KeyboardMode = KeyboardMode.VOICE,
     val voiceSymbolLayer: SymbolLayer = SymbolLayer.ALPHA,
@@ -217,6 +261,12 @@ data class BikolpoKeyboardUiState(
     val isNextWordPredictionEnabled: Boolean = true,
     val isPickToFixEnabled: Boolean = true,
     val isClipboardHistoryEnabled: Boolean = true,
+    val isShowEmojiInTopBarEnabled: Boolean = false,
+    val isKeepVoiceActiveWhileTypingEnabled: Boolean = true,
+    val isLongPressSymbolsEnabled: Boolean = true,
+    val isVoicePunctuationRowEnabled: Boolean = false,
+    val voicePunctuationLayout: VoicePunctuationLayout = VoicePunctuationLayout.EXPANDED,
+    val themeConfig: KeyboardThemeConfig = KeyboardThemeConfig(),
     val isClipboardOpen: Boolean = false,
     val isEmojiPanelOpen: Boolean = false,
     val isEmojiKeyEnabled: Boolean = true,
@@ -271,9 +321,11 @@ fun BikolpoKeyboardUi(
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit = onOpenSetup,
     onOpenEmoji: () -> Unit = {},
+    onToggleEmoji: () -> Unit = onOpenEmoji,
     onCloseEmoji: () -> Unit = {},
     onEmojiClick: (String) -> Unit = {},
     onEmojiSuggestionClick: (String) -> Unit = {},
+    onVoicePunctuationClick: (String) -> Unit = onKeyText,
     onPickToFixReplace: (String) -> Unit,
     onPickToFixDelete: () -> Unit,
     onPickToFixType: () -> Unit,
@@ -381,8 +433,24 @@ fun BikolpoKeyboardUi(
     } else {
         suggestionStripHeight
     }
+    val showVoicePunctuationRow = state.mode == KeyboardMode.VOICE &&
+        state.voiceSymbolLayer == SymbolLayer.ALPHA &&
+        !state.isClipboardOpen &&
+        !state.isEmojiPanelOpen &&
+        state.isVoicePunctuationRowEnabled
+    val voicePunctuationExpanded = showVoicePunctuationRow &&
+        state.voicePunctuationLayout == VoicePunctuationLayout.EXPANDED
+    val voicePunctuationRowHeight = if (voicePunctuationExpanded) 40.dp else 38.dp
+    val effectiveKeyboardHeightDp = if (voicePunctuationExpanded) {
+        state.keyboardHeightDp + 40
+    } else {
+        state.keyboardHeightDp
+    }
 
-    CompositionLocalProvider(LocalKeyPreviewController provides previewController) {
+    CompositionLocalProvider(
+        LocalKeyPreviewController provides previewController,
+        LocalKeyboardHapticEnabled provides state.hapticEnabled
+    ) {
         // Root Box hosts both the keyboard layout and the floating KeyPreviewOverlay
         // (avoids Popup/PopupWindow issues inside InputMethodService).
         Box(
@@ -406,7 +474,7 @@ fun BikolpoKeyboardUi(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(state.keyboardHeightDp.dp)
+                        .height(effectiveKeyboardHeightDp.dp)
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -433,8 +501,14 @@ fun BikolpoKeyboardUi(
                             showClipboardButton = state.isClipboardHistoryEnabled,
                             isClipboardOpen = state.isClipboardOpen,
                             hasFreshClipboardDot = state.hasFreshClipboardDot,
+                            showEmojiButton = state.isShowEmojiInTopBarEnabled,
+                            isEmojiOpen = state.isEmojiPanelOpen,
                             isListening = state.isListening,
                             isPreparingVoice = state.isPreparingVoice,
+                            onOpenSettings = {
+                                triggerHaptic()
+                                onOpenSettings()
+                            },
                             onToggleMode = {
                                 triggerHaptic()
                                 onToggleMode()
@@ -448,6 +522,10 @@ fun BikolpoKeyboardUi(
                             onToggleClipboard = {
                                 triggerHaptic()
                                 onToggleClipboard()
+                            },
+                            onToggleEmoji = {
+                                triggerHaptic()
+                                onToggleEmoji()
                             },
                             onToggleScriptShortcut = {
                                 triggerHaptic()
@@ -614,6 +692,19 @@ fun BikolpoKeyboardUi(
                                         .fillMaxWidth()
                                         .weight(1f)
                                 )
+
+                                if (showVoicePunctuationRow) {
+                                    VoicePunctuationRow(
+                                        height = voicePunctuationRowHeight,
+                                        marks = remember(langSpec.code) {
+                                            VoicePunctuationHelper.marksForLanguage(langSpec.code)
+                                        },
+                                        onPunctuationClick = { mark ->
+                                            triggerHaptic()
+                                            onVoicePunctuationClick(mark)
+                                        }
+                                    )
+                                }
 
                                 VoiceBottomActionRow(
                                     height = bottomRowHeight,
@@ -1058,6 +1149,7 @@ fun BikolpoKeyboardUi(
                                 imeAction = state.imeAction,
                                 suggestionStripHeight = suggestionStripHeight,
                                 showEmojiKey = state.isEmojiKeyEnabled,
+                                showLongPressSymbols = state.isLongPressSymbolsEnabled,
                                 hapticEnabled = state.hapticEnabled,
                                 onRawEnglishChipClick = {
                                     triggerHaptic()
@@ -1219,6 +1311,7 @@ private fun TerminalControlRow(
 ) {
     val palette = LocalKeyboardPalette.current
     val keyHeight = (height - 2.dp).coerceAtLeast(24.dp)
+    val baseShadow = if (palette.isDark || !palette.showKeyBorders) 0.dp else 1.dp
 
     Row(
         modifier = Modifier
@@ -1231,20 +1324,26 @@ private fun TerminalControlRow(
             modifier = Modifier
                 .weight(1.15f)
                 .height(keyHeight)
-                .shadow(if (palette.isDark || isCtrlArmed) 0.dp else 1.dp, RoundedCornerShape(8.dp))
+                .shadow(if (isCtrlArmed) 0.dp else baseShadow, RoundedCornerShape(8.dp))
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (isCtrlArmed) palette.accent else palette.functionKeySurface)
-                .border(
-                    width = 0.75.dp,
-                    color = if (isCtrlArmed) palette.accent else palette.keyBorder,
-                    shape = RoundedCornerShape(8.dp)
+                .then(
+                    if (palette.showKeyBorders || isCtrlArmed) {
+                        Modifier.border(
+                            width = 0.75.dp,
+                            color = if (isCtrlArmed) palette.accent else palette.keyBorder,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
                 .clickable(onClick = onToggleCtrl),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "Ctrl",
-                color = if (isCtrlArmed) palette.onAccent else palette.textPrimary,
+                color = if (isCtrlArmed) palette.onAccent else palette.onFunctionKey,
                 fontSize = 12.sp,
                 fontWeight = if (isCtrlArmed) FontWeight.Bold else FontWeight.Medium
             )
@@ -1259,16 +1358,22 @@ private fun TerminalControlRow(
                 modifier = Modifier
                     .weight(1f)
                     .height(keyHeight)
-                    .shadow(if (palette.isDark) 0.dp else 1.dp, RoundedCornerShape(8.dp))
+                    .shadow(baseShadow, RoundedCornerShape(8.dp))
                     .clip(RoundedCornerShape(8.dp))
                     .background(palette.functionKeySurface)
-                    .border(0.5.dp, palette.keyBorder, RoundedCornerShape(8.dp))
+                    .then(
+                        if (palette.showKeyBorders) {
+                            Modifier.border(0.5.dp, palette.keyBorder, RoundedCornerShape(8.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clickable { onDirectKey(key) },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    color = palette.textPrimary,
+                    color = palette.onFunctionKey,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1290,7 +1395,7 @@ private fun TerminalControlRow(
             ) {
                 Text(
                     text = label,
-                    color = palette.textPrimary,
+                    color = palette.onFunctionKey,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1311,11 +1416,15 @@ private fun UnifiedTopBar(
     showClipboardButton: Boolean,
     isClipboardOpen: Boolean,
     hasFreshClipboardDot: Boolean,
+    showEmojiButton: Boolean,
+    isEmojiOpen: Boolean,
     isListening: Boolean,
     isPreparingVoice: Boolean,
+    onOpenSettings: () -> Unit,
     onToggleMode: () -> Unit,
     onSwitchPreviousKeyboard: () -> Unit,
     onToggleClipboard: () -> Unit,
+    onToggleEmoji: () -> Unit,
     onToggleScriptShortcut: () -> Unit,
     onSelectLanguage: (String) -> Unit,
     onTogglePickerOverlay: () -> Unit,
@@ -1341,17 +1450,24 @@ private fun UnifiedTopBar(
     var switcherWidthPx by remember { mutableStateOf(0) }
     var chevronStartInPillPx by remember { mutableStateOf(Float.MAX_VALUE) }
 
-    val talkBg by animateColorAsState(
-        targetValue = if (isListening) palette.recordingRed else palette.accent,
-        label = "talkBg"
-    )
-    val talkFg = if (isListening) palette.onRecordingRed else palette.onAccent
+    val typingListeningCoral = androidx.compose.ui.graphics.Color(0xFFE84A3C)
+    val targetTalkBg = when {
+        isListening && mode == KeyboardMode.TYPING -> typingListeningCoral
+        isListening -> palette.recordingRed
+        else -> palette.accent
+    }
+    val talkBg by animateColorAsState(targetValue = targetTalkBg, label = "talkBg")
+    val talkFg = when {
+        isListening && mode == KeyboardMode.TYPING -> androidx.compose.ui.graphics.Color.White
+        isListening -> palette.onRecordingRed
+        else -> palette.onAccent
+    }
 
     val pulseScale = if (isListening) {
         val transition = rememberInfiniteTransition(label = "micPulse")
         val value by transition.animateFloat(
             initialValue = 1f,
-            targetValue = 1.06f,
+            targetValue = if (mode == KeyboardMode.TYPING) 1.09f else 1.06f,
             animationSpec = infiniteRepeatable(
                 animation = tween(650, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
@@ -1364,49 +1480,43 @@ private fun UnifiedTopBar(
     }
 
     val pillHeight = (height - 4.dp).coerceAtLeast(32.dp)
+    val utilityShadow = if (palette.isDark || !palette.showKeyBorders) 0.dp else 1.dp
+    val utilityHorizontalPad = if (showEmojiButton) 7.dp else 8.dp
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
             .padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Mode toggle (Voice <-> Typing) + Clipboard button
+        // Left: Utility Cluster ([Settings] + [Clipboard] + optional [Emoji])
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (showEmojiButton) 4.dp else 5.dp)
         ) {
             Box(
                 modifier = Modifier
                     .height(pillHeight)
-                    .shadow(if (palette.isDark) 0.dp else 1.dp, RoundedCornerShape(10.dp))
+                    .shadow(utilityShadow, RoundedCornerShape(10.dp))
                     .clip(RoundedCornerShape(10.dp))
                     .background(palette.functionKeySurface)
-                    .border(0.75.dp, palette.keyBorder, RoundedCornerShape(10.dp))
-                    .pointerInput(mode) {
-                        detectTapGestures(
-                            onTap = { currentOnToggleMode() },
-                            onLongPress = { currentOnSwitchPrevious() }
-                        )
-                    }
-                    .padding(horizontal = 10.dp),
+                    .then(
+                        if (palette.showKeyBorders) {
+                            Modifier.border(0.75.dp, palette.keyBorder, RoundedCornerShape(10.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = utilityHorizontalPad),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (mode == KeyboardMode.VOICE) {
-                        Icons.Rounded.Keyboard
-                    } else {
-                        Icons.Rounded.GraphicEq
-                    },
-                    contentDescription = if (mode == KeyboardMode.VOICE) {
-                        "Open typing keyboard"
-                    } else {
-                        "Open voice canvas"
-                    },
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(19.dp)
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = palette.onFunctionKey,
+                    modifier = Modifier.size(17.dp)
                 )
             }
 
@@ -1414,25 +1524,31 @@ private fun UnifiedTopBar(
                 Box(
                     modifier = Modifier
                         .height(pillHeight)
-                        .shadow(if (palette.isDark) 0.dp else 1.dp, RoundedCornerShape(10.dp))
+                        .shadow(utilityShadow, RoundedCornerShape(10.dp))
                         .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (isClipboardOpen) palette.actionContainer else palette.functionKeySurface
                         )
-                        .border(
-                            0.75.dp,
-                            if (isClipboardOpen) palette.accent else palette.keyBorder,
-                            RoundedCornerShape(10.dp)
+                        .then(
+                            if (palette.showKeyBorders || isClipboardOpen) {
+                                Modifier.border(
+                                    0.75.dp,
+                                    if (isClipboardOpen) palette.accent else palette.keyBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
                         )
                         .clickable(onClick = onToggleClipboard)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = utilityHorizontalPad),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentPaste,
                         contentDescription = "Clipboard",
-                        tint = if (isClipboardOpen) palette.onActionContainer else palette.textPrimary,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (isClipboardOpen) palette.onActionContainer else palette.onFunctionKey,
+                        modifier = Modifier.size(17.dp)
                     )
                     if (!isClipboardOpen && hasFreshClipboardDot) {
                         Box(
@@ -1446,20 +1562,53 @@ private fun UnifiedTopBar(
                     }
                 }
             }
+
+            if (showEmojiButton) {
+                Box(
+                    modifier = Modifier
+                        .height(pillHeight)
+                        .shadow(utilityShadow, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isEmojiOpen) palette.actionContainer else palette.functionKeySurface
+                        )
+                        .then(
+                            if (palette.showKeyBorders || isEmojiOpen) {
+                                Modifier.border(
+                                    0.75.dp,
+                                    if (isEmojiOpen) palette.accent else palette.keyBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable(onClick = onToggleEmoji)
+                        .padding(horizontal = utilityHorizontalPad),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SentimentSatisfiedAlt,
+                        contentDescription = "Emoji",
+                        tint = if (isEmojiOpen) palette.onActionContainer else palette.onFunctionKey,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
         }
 
-        // Center: Optional [ক]/[क] pill + adaptive 1/2/3-slot language switcher (+ overflow ▾)
+        // Center: Optional [ক]/[क]/[ب] pill + adaptive 1/2/3-slot language switcher (+ overflow ▾)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center
         ) {
-            val availableForSwitcher = maxWidth - if (scriptShortcutLabel != null) 44.dp else 0.dp
+            val availableForSwitcher = maxWidth - if (scriptShortcutLabel != null) 40.dp else 0.dp
             val maxSlots = when {
                 enabledSpecs.size <= 1 -> 1
-                enabledSpecs.size == 3 && availableForSwitcher >= 124.dp -> 3
-                enabledSpecs.size > 3 && availableForSwitcher >= 140.dp -> 3
+                enabledSpecs.size == 3 && availableForSwitcher >= 116.dp -> 3
+                enabledSpecs.size > 3 && availableForSwitcher >= 132.dp -> 3
                 else -> 2
             }
             val visibleSpecs = remember(enabledSpecs, activeLanguage, maxSlots) {
@@ -1479,24 +1628,30 @@ private fun UnifiedTopBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (scriptShortcutLabel != null) {
                     Box(
                         modifier = Modifier
                             .height(pillHeight)
-                            .shadow(if (palette.isDark) 0.dp else 1.dp, RoundedCornerShape(18.dp))
+                            .shadow(utilityShadow, RoundedCornerShape(18.dp))
                             .clip(RoundedCornerShape(18.dp))
                             .background(
                                 if (isScriptShortcutActive) palette.actionContainer else palette.keySurface
                             )
-                            .border(
-                                0.75.dp,
-                                if (isScriptShortcutActive) palette.accent else palette.keyBorder,
-                                RoundedCornerShape(18.dp)
+                            .then(
+                                if (palette.showKeyBorders || isScriptShortcutActive) {
+                                    Modifier.border(
+                                        0.75.dp,
+                                        if (isScriptShortcutActive) palette.accent else palette.keyBorder,
+                                        RoundedCornerShape(18.dp)
+                                    )
+                                } else {
+                                    Modifier
+                                }
                             )
                             .clickable(onClick = onToggleScriptShortcut)
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1507,7 +1662,9 @@ private fun UnifiedTopBar(
                                 palette.onActionContainer
                             } else {
                                 palette.textPrimary
-                            }
+                            },
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1515,10 +1672,16 @@ private fun UnifiedTopBar(
                 Row(
                     modifier = Modifier
                         .height(pillHeight)
-                        .shadow(if (palette.isDark) 0.dp else 1.dp, RoundedCornerShape(18.dp))
+                        .shadow(utilityShadow, RoundedCornerShape(18.dp))
                         .clip(RoundedCornerShape(18.dp))
                         .background(palette.keySurface)
-                        .border(0.75.dp, palette.keyBorder, RoundedCornerShape(18.dp))
+                        .then(
+                            if (palette.showKeyBorders) {
+                                Modifier.border(0.75.dp, palette.keyBorder, RoundedCornerShape(18.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
                         .onGloballyPositioned { coords ->
                             switcherWidthPx = coords.size.width
                             if (rootCoordinates != null && rootCoordinates.isAttached && coords.isAttached) {
@@ -1646,11 +1809,11 @@ private fun UnifiedTopBar(
                             }
                         }
                         .padding(
-                            start = if (visibleSpecs.size >= 3) 9.dp else 11.dp,
-                            end = if (hasOverflow) 6.dp else if (visibleSpecs.size >= 3) 9.dp else 11.dp
+                            start = if (visibleSpecs.size >= 3) 8.dp else 10.dp,
+                            end = if (hasOverflow) 5.dp else if (visibleSpecs.size >= 3) 8.dp else 10.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     if (visibleSpecs.size == 1) {
                         Text(
@@ -1658,7 +1821,9 @@ private fun UnifiedTopBar(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.accent,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     } else {
                         visibleSpecs.forEachIndexed { index, spec ->
@@ -1669,22 +1834,24 @@ private fun UnifiedTopBar(
                                         imageVector = Icons.Rounded.SwapHoriz,
                                         contentDescription = "Switch language",
                                         tint = palette.textSecondary,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 } else {
                                     Text(
                                         text = "·",
-                                        fontSize = 12.sp,
-                                        color = palette.textMuted
+                                        fontSize = 11.sp,
+                                        color = palette.textMuted,
+                                        maxLines = 1
                                     )
                                 }
                             }
                             Text(
                                 text = spec.shortLabel,
-                                fontSize = if (visibleSpecs.size >= 3) 11.5.sp else 12.5.sp,
+                                fontSize = if (visibleSpecs.size >= 3) 11.sp else 12.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) palette.accent else palette.textMuted,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         if (hasOverflow) {
@@ -1693,7 +1860,7 @@ private fun UnifiedTopBar(
                                 contentDescription = "More languages",
                                 tint = palette.textSecondary,
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(15.dp)
                                     .onGloballyPositioned { coords ->
                                         chevronStartInPillPx = coords.positionInParent().x
                                     }
@@ -1704,42 +1871,163 @@ private fun UnifiedTopBar(
             }
         }
 
-        // Right: Prominent Tap-to-Talk / Stop pill
+        // Right: Input Cluster ([Mode Switch] + 6dp gap + [Talk / Compact Mic])
         Row(
-            modifier = Modifier
-                .scale(pulseScale)
-                .height(pillHeight)
-                .clip(RoundedCornerShape(18.dp))
-                .background(talkBg)
-                .clickable(enabled = !isPreparingVoice, onClick = onToggleTalk)
-                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (isPreparingVoice) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp),
-                    strokeWidth = 2.dp,
-                    color = talkFg
-                )
-            } else {
+            Box(
+                modifier = Modifier
+                    .height(pillHeight)
+                    .shadow(utilityShadow, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.functionKeySurface)
+                    .then(
+                        if (palette.showKeyBorders) {
+                            Modifier.border(0.75.dp, palette.keyBorder, RoundedCornerShape(10.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .pointerInput(mode) {
+                        detectTapGestures(
+                            onTap = { currentOnToggleMode() },
+                            onLongPress = { currentOnSwitchPrevious() }
+                        )
+                    }
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
-                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (isListening) "Stop" else "Talk",
-                    tint = talkFg,
-                    modifier = Modifier.size(17.dp)
+                    imageVector = if (mode == KeyboardMode.VOICE) {
+                        Icons.Rounded.Keyboard
+                    } else {
+                        Icons.Rounded.GraphicEq
+                    },
+                    contentDescription = if (mode == KeyboardMode.VOICE) {
+                        "Open typing keyboard"
+                    } else {
+                        "Open voice canvas"
+                    },
+                    tint = palette.onFunctionKey,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Text(
-                text = when {
-                    isPreparingVoice -> "Wait"
-                    isListening -> "Stop"
-                    else -> "Talk"
-                },
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = talkFg
-            )
+
+            if (mode == KeyboardMode.VOICE) {
+                Row(
+                    modifier = Modifier
+                        .scale(pulseScale)
+                        .height(pillHeight)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(talkBg)
+                        .clickable(enabled = !isPreparingVoice, onClick = onToggleTalk)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isPreparingVoice) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = talkFg
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isListening) "Stop" else "Talk",
+                            tint = talkFg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isPreparingVoice -> "Wait"
+                            isListening -> "Stop"
+                            else -> "Talk"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = talkFg,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                // Compact icon-only mic pill in Typing mode; pulses coral-red when live.
+                Box(
+                    modifier = Modifier
+                        .scale(pulseScale)
+                        .height(pillHeight)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(talkBg)
+                        .clickable(enabled = !isPreparingVoice, onClick = onToggleTalk)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isPreparingVoice) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = talkFg
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = if (isListening) "Stop voice" else "Talk",
+                            tint = talkFg,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        if (isListening) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 3.dp, y = 4.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(androidx.compose.ui.graphics.Color.White)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoicePunctuationRow(
+    height: Dp,
+    marks: List<String>,
+    onPunctuationClick: (String) -> Unit
+) {
+    val palette = LocalKeyboardPalette.current
+    val keyHeight = (height - 2.dp).coerceAtLeast(32.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        marks.forEach { mark ->
+            KeyCapBox(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(keyHeight),
+                containerColor = palette.functionKeySurface,
+                previewLabel = mark,
+                onTap = { onPunctuationClick(mark) }
+            ) {
+                Text(
+                    text = mark,
+                    color = palette.onFunctionKey,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
         }
     }
 }

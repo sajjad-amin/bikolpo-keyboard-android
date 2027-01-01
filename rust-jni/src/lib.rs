@@ -2,16 +2,20 @@ mod corrector;
 mod english_words;
 mod hindi_phonetic;
 mod phonetic_skeleton;
+mod punct_engine;
+mod punct_tokenizer;
 mod typing;
 mod urdu_phonetic;
 mod voice;
 
 use std::sync::Mutex;
 
-use jni::objects::{JClass, JFloatArray, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::objects::{JClass, JFloatArray, JIntArray, JString};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 
+use crate::punct_engine::PunctEngine;
+use crate::punct_tokenizer::PunctTokenizer;
 use crate::typing::BanglaTypingEngine;
 use crate::voice::{VoiceEngineHolder, VoiceSessionHolder};
 
@@ -678,6 +682,163 @@ pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNati
     if handle != 0 {
         unsafe {
             drop(Box::from_raw(handle as *mut Mutex<BanglaTypingEngine>));
+        }
+    }
+}
+
+// --- Auto-Punctuation SentencePiece Tokenizer JNI ---
+
+fn empty_jint_array(env: &JNIEnv) -> jni::sys::jintArray {
+    env.new_int_array(0)
+        .map(JIntArray::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctTokenizerLoad(
+    mut env: JNIEnv,
+    _class: JClass,
+    model_path: JString,
+) -> jlong {
+    let Ok(path) = env.get_string(&model_path).map(String::from) else {
+        return 0;
+    };
+    match PunctTokenizer::from_file(&path) {
+        Ok(tok) => Box::into_raw(Box::new(tok)) as jlong,
+        Err(_) => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctTokenizerEncode(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    text: JString,
+) -> jni::sys::jintArray {
+    if handle == 0 {
+        return empty_jint_array(&env);
+    }
+    let Ok(input) = env.get_string(&text).map(String::from) else {
+        return empty_jint_array(&env);
+    };
+    let tok = unsafe { &*(handle as *const PunctTokenizer) };
+    let ids = tok.encode(&input);
+    let Ok(arr) = env.new_int_array(ids.len() as i32) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_int_array_region(&arr, 0, &ids).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctTokenizerEncodeWithSpans(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    text: JString,
+) -> jni::sys::jintArray {
+    if handle == 0 {
+        return empty_jint_array(&env);
+    }
+    let Ok(input) = env.get_string(&text).map(String::from) else {
+        return empty_jint_array(&env);
+    };
+    let tok = unsafe { &*(handle as *const PunctTokenizer) };
+    let packed = tok.encode_packed_for_onnx(&input);
+    let Ok(arr) = env.new_int_array(packed.len() as i32) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_int_array_region(&arr, 0, &packed).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctTokenizerClose(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as *mut PunctTokenizer));
+        }
+    }
+}
+
+// --- Unified Pure-Rust Auto-Punctuation Engine JNI ---
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctLoad(
+    mut env: JNIEnv,
+    _class: JClass,
+    model_path: JString,
+    spm_path: JString,
+) -> jlong {
+    let Ok(onnx) = env.get_string(&model_path).map(String::from) else {
+        return 0;
+    };
+    let Ok(spm) = env.get_string(&spm_path).map(String::from) else {
+        return 0;
+    };
+    match PunctEngine::load(&onnx, &spm) {
+        Ok(engine) => Box::into_raw(Box::new(engine)) as jlong,
+        Err(_) => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctRun(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    text: JString,
+    lang: JString,
+    auto_end_sentence: jboolean,
+    is_final_stop_or_pause: jboolean,
+    starts_at_sentence_boundary: jboolean,
+) -> jstring {
+    let Ok(input) = env.get_string(&text).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    if handle == 0 {
+        return env
+            .new_string(&input)
+            .map(JString::into_raw)
+            .unwrap_or(std::ptr::null_mut());
+    }
+    let Ok(lang_str) = env.get_string(&lang).map(String::from) else {
+        return env
+            .new_string(&input)
+            .map(JString::into_raw)
+            .unwrap_or(std::ptr::null_mut());
+    };
+    let engine = unsafe { &*(handle as *const PunctEngine) };
+    let restored = engine.punctuate(
+        &input,
+        &lang_str,
+        auto_end_sentence == JNI_TRUE,
+        is_final_stop_or_pause == JNI_TRUE,
+        starts_at_sentence_boundary == JNI_TRUE,
+    );
+    env.new_string(&restored)
+        .map(JString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_sajjadamin_bikolpo_core_nativebridge_BikolpoNativeBridge_nativePunctClose(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as *mut PunctEngine));
         }
     }
 }

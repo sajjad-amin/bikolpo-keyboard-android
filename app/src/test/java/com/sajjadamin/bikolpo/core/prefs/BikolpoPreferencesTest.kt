@@ -286,4 +286,65 @@ class BikolpoPreferencesTest {
         assertEquals(listOf("hi", "ar", "bn", "en"), imePrefs.enabledLanguages.value)
         assertEquals("hi", imePrefs.getLanguage())
     }
+
+    @Test
+    fun phase8DefaultsAndThemePersistenceBehaveAsExpected() {
+        val prefs = BikolpoPreferences(InMemorySharedPreferences())
+
+        // Exact Phase 8 defaults
+        assertFalse(prefs.isShowEmojiInTopBarEnabled())
+        assertTrue(prefs.isKeepVoiceActiveWhileTypingEnabled())
+        assertTrue(prefs.isLongPressSymbolsEnabled())
+        assertFalse(prefs.isVoicePunctuationRowEnabled())
+        assertEquals(VoicePunctuationLayout.EXPANDED, prefs.getVoicePunctuationLayout())
+        assertEquals(com.sajjadamin.bikolpo.ui.theme.KeyboardThemePreset.SYSTEM_AUTO, prefs.getThemeConfig().preset)
+        assertTrue(prefs.getThemeConfig().keyBordersEnabled)
+
+        // Toggle persistence
+        prefs.setShowEmojiInTopBarEnabled(true)
+        assertTrue(prefs.isShowEmojiInTopBarEnabled())
+
+        prefs.setKeepVoiceActiveWhileTypingEnabled(false)
+        assertFalse(prefs.isKeepVoiceActiveWhileTypingEnabled())
+
+        prefs.setLongPressSymbolsEnabled(false)
+        assertFalse(prefs.isLongPressSymbolsEnabled())
+
+        prefs.setVoicePunctuationRowEnabled(true)
+        assertTrue(prefs.isVoicePunctuationRowEnabled())
+        prefs.setVoicePunctuationLayout(VoicePunctuationLayout.COMPACT)
+        assertEquals(VoicePunctuationLayout.COMPACT, prefs.getVoicePunctuationLayout())
+
+        // Theme preset, key borders & custom colors
+        prefs.setThemePreset(com.sajjadamin.bikolpo.ui.theme.KeyboardThemePreset.AMOLED_BLACK)
+        prefs.setKeyBordersEnabled(false)
+        assertEquals(com.sajjadamin.bikolpo.ui.theme.KeyboardThemePreset.AMOLED_BLACK, prefs.getThemeConfig().preset)
+        assertFalse(prefs.getThemeConfig().keyBordersEnabled)
+
+        prefs.setThemePreset(com.sajjadamin.bikolpo.ui.theme.KeyboardThemePreset.CUSTOM)
+        prefs.setCustomThemeColors(
+            backgroundArgb = 0xFF102030.toInt(),
+            keyArgb = 0xFF203040.toInt(),
+            accentArgb = 0xFFE84A3C.toInt()
+        )
+        val custom = prefs.getThemeConfig()
+        assertEquals(0xFF102030.toInt(), custom.customBackgroundArgb)
+        assertEquals(0xFF203040.toInt(), custom.customKeyArgb)
+        assertEquals(0xFFE84A3C.toInt(), custom.customAccentArgb)
+
+        prefs.resetCustomThemeColors()
+        val reset = prefs.getThemeConfig()
+        assertEquals(com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig.DEFAULT_CUSTOM_BG_ARGB, reset.customBackgroundArgb)
+        assertEquals(com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig.DEFAULT_CUSTOM_KEY_ARGB, reset.customKeyArgb)
+        assertEquals(com.sajjadamin.bikolpo.ui.theme.KeyboardThemeConfig.DEFAULT_CUSTOM_ACCENT_ARGB, reset.customAccentArgb)
+
+        // Phase 9 auto-punctuation defaults & persistence
+        assertFalse(prefs.isAutoPunctuationEnabled())
+        assertFalse(prefs.isAutoPunctuationEndSentenceEnabled())
+
+        prefs.setAutoPunctuationEnabled(true)
+        assertTrue(prefs.isAutoPunctuationEnabled())
+        prefs.setAutoPunctuationEndSentenceEnabled(true)
+        assertTrue(prefs.isAutoPunctuationEndSentenceEnabled())
+    }
 }
