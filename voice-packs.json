@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "updated_at": "2027-01-01T12:00:00Z",
+  "updated_at": "2027-01-02T00:00:00Z",
   "shared_detector": {
     "version": 1,
     "filename": "silero_vad.onnx",
-    "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz",
+    "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/voice/v1/silero_vad.onnx.gz",
     "size_bytes": 1936861
   },
   "languages": [
@@ -15,7 +15,7 @@
       "native_name": "বাংলা",
       "version": 1,
       "filename": "bn.tzf",
-      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/bn.tzf.gz",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/voice/v1/bn.tzf.gz",
       "size_bytes": 35834382
     },
     {
@@ -25,7 +25,7 @@
       "native_name": "English",
       "version": 1,
       "filename": "en.tzf",
-      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/voice/v1/en-ru-uk.tzf.gz",
       "size_bytes": 33400935
     },
     {
@@ -35,7 +35,7 @@
       "native_name": "العربية",
       "version": 1,
       "filename": "ar.tzf",
-      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/ar.tzf.gz",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/voice/v1/ar.tzf.gz",
       "size_bytes": 31288180
     },
     {
@@ -45,7 +45,7 @@
       "native_name": "اردو",
       "version": 1,
       "filename": "hi-mr-ur.tzf",
-      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/voice/v1/hi-mr-ur.tzf.gz",
       "size_bytes": 31845582
     },
     {
@@ -55,8 +55,23 @@
       "native_name": "हिन्दी",
       "version": 1,
       "filename": "hi-mr-ur.tzf",
-      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/voice/v1/hi-mr-ur.tzf.gz",
       "size_bytes": 31845582
     }
-  ]
+  ],
+  "punctuation_pack": {
+    "version": 1,
+    "model": {
+      "filename": "model_int8.onnx",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/punctuation/v1/punct_47lang_int8.onnx.gz",
+      "size_bytes": 42509436,
+      "sha256": "c818aba349d6e8de54e5298b119183b5a21a254e28cec0cb8fade8128902ac8b"
+    },
+    "tokenizer": {
+      "filename": "spm.model",
+      "url": "https://huggingface.co/sajjadamin/bikolpo-models/resolve/main/punctuation/v1/punct_47lang_spm.model.gz",
+      "size_bytes": 563480,
+      "sha256": "1bc15b6e5fd80dfac9999582ce3efcad2ac1f7cf4e0e9769b329f5de9ca5af47"
+    }
+  }
 }

@@ -1,6 +1,7 @@
 # Project-local temp workspace, caches & unstripped debug symbols
 .agent/
 .tmp/
+.venv/
 
 # Environment, keystores & credentials (DO NOT COMMIT)
 .env
