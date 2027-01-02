@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.sajjadamin.bikolpo.core.clipboard.ClipType
 import com.sajjadamin.bikolpo.core.clipboard.ClipboardItem
 import com.sajjadamin.bikolpo.core.prefs.BikolpoLanguageRegistry
+import com.sajjadamin.bikolpo.core.prefs.BikolpoPreferences
 import com.sajjadamin.bikolpo.ui.theme.LocalKeyboardPalette
 
 data class BanglaStripOption(
@@ -107,6 +108,8 @@ fun BanglaScriptKeyboardBody(
     wordStripHeight: Dp,
     stripHeight: Dp,
     showEmojiKey: Boolean = true,
+    showNumberRow: Boolean = false,
+    numberRowHeight: Dp = 34.dp,
     hapticEnabled: Boolean = true,
     onShortcutClick: (String) -> Unit,
     onWordSuggestionClick: (String) -> Unit,
@@ -157,21 +160,32 @@ fun BanglaScriptKeyboardBody(
             verticalArrangement = Arrangement.spacedBy(if (showWordSuggestions) 4.dp else 5.dp)
         ) {
             when (symbolLayer) {
-                SymbolLayer.ALPHA -> BanglaScriptAlphaGrid(
-                    shiftMode = shiftMode,
-                    imeAction = imeAction,
-                    showEmojiKey = showEmojiKey,
-                    hapticEnabled = hapticEnabled,
-                    onInsertText = onInsertText,
-                    onShiftClick = onShiftClick,
-                    onShiftLongPress = onShiftLongPress,
-                    onBackspace = onBackspace,
-                    onSpace = onSpace,
-                    onOpenEmoji = onOpenEmoji,
-                    onActionKey = onActionKey,
-                    onOpenSettings = onOpenSettings,
-                    onOpenSymbols = { onChangeSymbolLayer(SymbolLayer.SYMBOLS_1) }
-                )
+                SymbolLayer.ALPHA -> {
+                    if (showNumberRow) {
+                        val bnSpec = remember { BikolpoLanguageRegistry.forCode(BikolpoPreferences.LANG_BN) }
+                        KeyboardNumberRow(
+                            height = numberRowHeight,
+                            digits = bnSpec.digits,
+                            asciiDigits = bnSpec.asciiDigits,
+                            onDigitClick = onInsertText
+                        )
+                    }
+                    BanglaScriptAlphaGrid(
+                        shiftMode = shiftMode,
+                        imeAction = imeAction,
+                        showEmojiKey = showEmojiKey,
+                        hapticEnabled = hapticEnabled,
+                        onInsertText = onInsertText,
+                        onShiftClick = onShiftClick,
+                        onShiftLongPress = onShiftLongPress,
+                        onBackspace = onBackspace,
+                        onSpace = onSpace,
+                        onOpenEmoji = onOpenEmoji,
+                        onActionKey = onActionKey,
+                        onOpenSettings = onOpenSettings,
+                        onOpenSymbols = { onChangeSymbolLayer(SymbolLayer.SYMBOLS_1) }
+                    )
+                }
 
                 SymbolLayer.SYMBOLS_1 -> SymbolsPage1Grid(
                     langSpec = BikolpoLanguageRegistry.forCode("bn"),

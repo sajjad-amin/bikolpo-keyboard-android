@@ -123,6 +123,8 @@ fun TypingKeyboardBody(
     suggestionStripHeight: Dp,
     showEmojiKey: Boolean = true,
     showLongPressSymbols: Boolean = true,
+    showNumberRow: Boolean = false,
+    numberRowHeight: Dp = 34.dp,
     hapticEnabled: Boolean = true,
     onRawEnglishChipClick: () -> Unit,
     onShortcutClick: (String) -> Unit,
@@ -175,24 +177,34 @@ fun TypingKeyboardBody(
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             when (symbolLayer) {
-                SymbolLayer.ALPHA -> AlphabetGrid(
-                    langSpec = langSpec,
-                    shiftMode = shiftMode,
-                    imeAction = imeAction,
-                    showEmojiKey = showEmojiKey,
-                    showLongPressSymbols = showLongPressSymbols,
-                    hapticEnabled = hapticEnabled,
-                    onLetterClick = onLetterClick,
-                    onSymbolClick = onSymbolClick,
-                    onShiftClick = onShiftClick,
-                    onShiftLongPress = onShiftDoubleOrLongPress,
-                    onBackspace = onBackspace,
-                    onSpace = onSpace,
-                    onOpenEmoji = onOpenEmoji,
-                    onActionKey = onActionKey,
-                    onOpenSettings = onOpenSettings,
-                    onOpenSymbols = { onChangeSymbolLayer(SymbolLayer.SYMBOLS_1) }
-                )
+                SymbolLayer.ALPHA -> {
+                    if (showNumberRow) {
+                        KeyboardNumberRow(
+                            height = numberRowHeight,
+                            digits = langSpec.digits,
+                            asciiDigits = langSpec.asciiDigits,
+                            onDigitClick = onSymbolClick
+                        )
+                    }
+                    AlphabetGrid(
+                        langSpec = langSpec,
+                        shiftMode = shiftMode,
+                        imeAction = imeAction,
+                        showEmojiKey = showEmojiKey,
+                        showLongPressSymbols = showLongPressSymbols,
+                        hapticEnabled = hapticEnabled,
+                        onLetterClick = onLetterClick,
+                        onSymbolClick = onSymbolClick,
+                        onShiftClick = onShiftClick,
+                        onShiftLongPress = onShiftDoubleOrLongPress,
+                        onBackspace = onBackspace,
+                        onSpace = onSpace,
+                        onOpenEmoji = onOpenEmoji,
+                        onActionKey = onActionKey,
+                        onOpenSettings = onOpenSettings,
+                        onOpenSymbols = { onChangeSymbolLayer(SymbolLayer.SYMBOLS_1) }
+                    )
+                }
 
                 SymbolLayer.SYMBOLS_1 -> SymbolsPage1Grid(
                     langSpec = langSpec,
@@ -548,6 +560,58 @@ private fun SuggestionStrip(
                         fontWeight = FontWeight.Medium
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun KeyboardNumberRow(
+    height: Dp,
+    digits: List<String>,
+    asciiDigits: List<String>,
+    onDigitClick: (String) -> Unit
+) {
+    val palette = LocalKeyboardPalette.current
+    val keyHeight = (height - 2.dp).coerceAtLeast(30.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        digits.forEachIndexed { idx, digit ->
+            val ascii = asciiDigits.getOrElse(idx) { digit }
+            val hasAltAscii = digit != ascii
+            KeyCapBox(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(keyHeight),
+                containerColor = palette.keySurface,
+                previewLabel = digit,
+                longPressPreviewLabel = if (hasAltAscii) ascii else null,
+                onTap = { onDigitClick(digit) },
+                onLongPress = if (hasAltAscii) ({ onDigitClick(ascii) }) else null
+            ) {
+                if (hasAltAscii) {
+                    Text(
+                        text = ascii,
+                        color = palette.textPrimary.copy(alpha = 0.45f),
+                        fontSize = 8.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 1.dp, end = 3.dp)
+                    )
+                }
+                Text(
+                    text = digit,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.Center)
+                )
             }
         }
     }

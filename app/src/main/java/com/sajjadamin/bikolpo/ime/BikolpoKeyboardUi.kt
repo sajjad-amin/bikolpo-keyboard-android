@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
@@ -52,7 +53,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -244,6 +244,13 @@ object VoicePunctuationHelper {
     }
 }
 
+object TopBarUndoPopupSpec {
+    const val TOP_BAR_HAS_SETTINGS_BUTTON = false
+    const val POPUP_HAS_SETTINGS_BUTTON = false
+    val LEFT_UTILITY_SLOTS = listOf("Clipboard", "UndoRedo", "EmojiOptional")
+    val POPUP_ACTIONS = listOf("Undo", "Redo")
+}
+
 data class BikolpoKeyboardUiState(
     val mode: KeyboardMode = KeyboardMode.VOICE,
     val voiceSymbolLayer: SymbolLayer = SymbolLayer.ALPHA,
@@ -264,6 +271,9 @@ data class BikolpoKeyboardUiState(
     val isShowEmojiInTopBarEnabled: Boolean = false,
     val isKeepVoiceActiveWhileTypingEnabled: Boolean = true,
     val isLongPressSymbolsEnabled: Boolean = true,
+    val isShowNumberRowEnabled: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val isVoicePunctuationRowEnabled: Boolean = false,
     val voicePunctuationLayout: VoicePunctuationLayout = VoicePunctuationLayout.EXPANDED,
     val themeConfig: KeyboardThemeConfig = KeyboardThemeConfig(),
@@ -308,6 +318,8 @@ data class BikolpoKeyboardUiState(
 fun BikolpoKeyboardUi(
     state: BikolpoKeyboardUiState,
     onToggleMode: () -> Unit,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
     onSwitchPreviousKeyboard: () -> Unit,
     onToggleBanglaScript: () -> Unit,
     onToggleHindiScript: () -> Unit,
@@ -409,6 +421,8 @@ fun BikolpoKeyboardUi(
     var languagePickerExpanded by remember { mutableStateOf(false) }
     var hoveredLanguageCode by remember { mutableStateOf<String?>(null) }
     val pickerItemBoundsInRoot = remember { mutableStateMapOf<String, Rect>() }
+    var undoRedoPopupExpanded by remember { mutableStateOf(false) }
+    var undoButtonLeftInRootPx by remember { mutableStateOf(0f) }
     var topBarBottomPx by remember { mutableStateOf(0) }
 
     LaunchedEffect(enabledSpecs) {
@@ -420,9 +434,20 @@ fun BikolpoKeyboardUi(
         }
     }
 
+    LaunchedEffect(state.mode) {
+        undoRedoPopupExpanded = false
+    }
+
+    LaunchedEffect(state.isClipboardOpen, state.isEmojiPanelOpen) {
+        if (state.isClipboardOpen || state.isEmojiPanelOpen) {
+            undoRedoPopupExpanded = false
+        }
+    }
+
     val scale = (state.keyboardHeightDp / 325f).coerceIn(0.83f, 1.20f)
     val topBarHeight = (44f * scale).roundToInt().dp
     val numericRowHeight = (46f * scale).roundToInt().dp
+    val numberRowHeight = (34f * scale).roundToInt().dp
     val bottomRowHeight = (50f * scale).roundToInt().dp
     val terminalRowHeight = (31f * scale).roundToInt().dp
     val suggestionStripHeight = (36f * scale).roundToInt().dp
@@ -441,11 +466,14 @@ fun BikolpoKeyboardUi(
     val voicePunctuationExpanded = showVoicePunctuationRow &&
         state.voicePunctuationLayout == VoicePunctuationLayout.EXPANDED
     val voicePunctuationRowHeight = if (voicePunctuationExpanded) 40.dp else 38.dp
-    val effectiveKeyboardHeightDp = if (voicePunctuationExpanded) {
-        state.keyboardHeightDp + 40
-    } else {
-        state.keyboardHeightDp
-    }
+    val showTypingNumberRow = state.mode == KeyboardMode.TYPING &&
+        state.symbolLayer == SymbolLayer.ALPHA &&
+        !state.isClipboardOpen &&
+        !state.isEmojiPanelOpen &&
+        state.isShowNumberRowEnabled
+    val effectiveKeyboardHeightDp = state.keyboardHeightDp +
+        (if (voicePunctuationExpanded) 40 else 0) +
+        (if (showTypingNumberRow) (38f * scale).roundToInt() else 0)
 
     CompositionLocalProvider(
         LocalKeyPreviewController provides previewController,
@@ -501,34 +529,46 @@ fun BikolpoKeyboardUi(
                             showClipboardButton = state.isClipboardHistoryEnabled,
                             isClipboardOpen = state.isClipboardOpen,
                             hasFreshClipboardDot = state.hasFreshClipboardDot,
+                            isUndoRedoOpen = undoRedoPopupExpanded,
+                            canUndoOrRedo = state.canUndo || state.canRedo,
                             showEmojiButton = state.isShowEmojiInTopBarEnabled,
                             isEmojiOpen = state.isEmojiPanelOpen,
                             isListening = state.isListening,
                             isPreparingVoice = state.isPreparingVoice,
-                            onOpenSettings = {
+                            onUndoButtonPositioned = { leftPx ->
+                                undoButtonLeftInRootPx = leftPx
+                            },
+                            onToggleUndoRedoPopup = {
                                 triggerHaptic()
-                                onOpenSettings()
+                                languagePickerExpanded = false
+                                hoveredLanguageCode = null
+                                undoRedoPopupExpanded = !undoRedoPopupExpanded
                             },
                             onToggleMode = {
                                 triggerHaptic()
+                                undoRedoPopupExpanded = false
                                 onToggleMode()
                             },
                             onSwitchPreviousKeyboard = {
                                 if (state.hapticEnabled) {
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 }
+                                undoRedoPopupExpanded = false
                                 onSwitchPreviousKeyboard()
                             },
                             onToggleClipboard = {
                                 triggerHaptic()
+                                undoRedoPopupExpanded = false
                                 onToggleClipboard()
                             },
                             onToggleEmoji = {
                                 triggerHaptic()
+                                undoRedoPopupExpanded = false
                                 onToggleEmoji()
                             },
                             onToggleScriptShortcut = {
                                 triggerHaptic()
+                                undoRedoPopupExpanded = false
                                 when (scriptShortcutLabel) {
                                     "क" -> onToggleHindiScript()
                                     "ب" -> onToggleUrduScript()
@@ -538,12 +578,14 @@ fun BikolpoKeyboardUi(
                             onSelectLanguage = { code ->
                                 languagePickerExpanded = false
                                 hoveredLanguageCode = null
+                                undoRedoPopupExpanded = false
                                 triggerHaptic()
                                 onSelectLanguage(code)
                             },
                             onTogglePickerOverlay = {
                                 if (enabledSpecs.size >= 2) {
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     languagePickerExpanded = !languagePickerExpanded
                                     hoveredLanguageCode = null
                                 }
@@ -552,6 +594,7 @@ fun BikolpoKeyboardUi(
                                 if (expanded && state.hapticEnabled) {
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 }
+                                undoRedoPopupExpanded = false
                                 languagePickerExpanded = expanded
                                 hoveredLanguageCode = initialHover
                             },
@@ -590,6 +633,7 @@ fun BikolpoKeyboardUi(
                             },
                             onToggleTalk = {
                                 triggerHaptic()
+                                undoRedoPopupExpanded = false
                                 onToggleTalk()
                             }
                         )
@@ -866,6 +910,8 @@ fun BikolpoKeyboardUi(
                                 wordStripHeight = scriptStripHeight,
                                 stripHeight = scriptStripHeight,
                                 showEmojiKey = state.isEmojiKeyEnabled,
+                                showNumberRow = state.isShowNumberRowEnabled,
+                                numberRowHeight = numberRowHeight,
                                 hapticEnabled = state.hapticEnabled,
                                 onShortcutClick = { phrase ->
                                     triggerHaptic()
@@ -889,6 +935,7 @@ fun BikolpoKeyboardUi(
                                 },
                                 onInsertText = { txt ->
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     onBanglaScriptInsert(txt)
                                 },
                                 onShiftClick = {
@@ -941,6 +988,8 @@ fun BikolpoKeyboardUi(
                                 wordStripHeight = (34f * scale).roundToInt().dp,
                                 stripHeight = (34f * scale).roundToInt().dp,
                                 showEmojiKey = state.isEmojiKeyEnabled,
+                                showNumberRow = state.isShowNumberRowEnabled,
+                                numberRowHeight = numberRowHeight,
                                 hapticEnabled = state.hapticEnabled,
                                 onShortcutClick = { phrase ->
                                     triggerHaptic()
@@ -960,6 +1009,7 @@ fun BikolpoKeyboardUi(
                                 },
                                 onInsertText = { txt ->
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     onBanglaScriptInsert(txt)
                                 },
                                 onShiftClick = {
@@ -1009,6 +1059,8 @@ fun BikolpoKeyboardUi(
                                 imeAction = state.imeAction,
                                 stripHeight = suggestionStripHeight,
                                 showEmojiKey = state.isEmojiKeyEnabled,
+                                showNumberRow = state.isShowNumberRowEnabled,
+                                numberRowHeight = numberRowHeight,
                                 hapticEnabled = state.hapticEnabled,
                                 onShortcutClick = { phrase ->
                                     triggerHaptic()
@@ -1028,6 +1080,7 @@ fun BikolpoKeyboardUi(
                                 },
                                 onInsertText = { txt ->
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     onBanglaScriptInsert(txt)
                                 },
                                 onShiftClick = {
@@ -1078,6 +1131,8 @@ fun BikolpoKeyboardUi(
                                 imeAction = state.imeAction,
                                 stripHeight = suggestionStripHeight,
                                 showEmojiKey = state.isEmojiKeyEnabled,
+                                showNumberRow = state.isShowNumberRowEnabled,
+                                numberRowHeight = numberRowHeight,
                                 hapticEnabled = state.hapticEnabled,
                                 onShortcutClick = { phrase ->
                                     triggerHaptic()
@@ -1097,6 +1152,7 @@ fun BikolpoKeyboardUi(
                                 },
                                 onInsertText = { txt ->
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     onBanglaScriptInsert(txt)
                                 },
                                 onShiftClick = {
@@ -1150,6 +1206,8 @@ fun BikolpoKeyboardUi(
                                 suggestionStripHeight = suggestionStripHeight,
                                 showEmojiKey = state.isEmojiKeyEnabled,
                                 showLongPressSymbols = state.isLongPressSymbolsEnabled,
+                                showNumberRow = state.isShowNumberRowEnabled,
+                                numberRowHeight = numberRowHeight,
                                 hapticEnabled = state.hapticEnabled,
                                 onRawEnglishChipClick = {
                                     triggerHaptic()
@@ -1181,10 +1239,12 @@ fun BikolpoKeyboardUi(
                                 },
                                 onLetterClick = { ch ->
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     onTypingLetter(ch)
                                 },
                                 onSymbolClick = { sym ->
                                     triggerHaptic()
+                                    undoRedoPopupExpanded = false
                                     onTypingSymbol(sym)
                                 },
                                 onShiftClick = {
@@ -1223,6 +1283,26 @@ fun BikolpoKeyboardUi(
                         }
                     }
                 }
+            }
+
+            // Inline 2-button Undo / Redo popup (no Settings button; stays open across taps)
+            if (undoRedoPopupExpanded && !languagePickerExpanded) {
+                UndoRedoOverlay(
+                    canUndo = state.canUndo,
+                    canRedo = state.canRedo,
+                    leftOffsetPx = undoButtonLeftInRootPx,
+                    topOffsetPx = topBarBottomPx,
+                    onUndo = {
+                        triggerHaptic()
+                        onUndo()
+                    },
+                    onRedo = {
+                        triggerHaptic()
+                        onRedo()
+                    },
+                    onDismiss = { undoRedoPopupExpanded = false },
+                    modifier = Modifier.matchParentSize()
+                )
             }
 
             // Inline tap/slide-to-select language picker overlay (no PopupWindow)
@@ -1416,11 +1496,14 @@ private fun UnifiedTopBar(
     showClipboardButton: Boolean,
     isClipboardOpen: Boolean,
     hasFreshClipboardDot: Boolean,
+    isUndoRedoOpen: Boolean,
+    canUndoOrRedo: Boolean,
     showEmojiButton: Boolean,
     isEmojiOpen: Boolean,
     isListening: Boolean,
     isPreparingVoice: Boolean,
-    onOpenSettings: () -> Unit,
+    onUndoButtonPositioned: (Float) -> Unit,
+    onToggleUndoRedoPopup: () -> Unit,
     onToggleMode: () -> Unit,
     onSwitchPreviousKeyboard: () -> Unit,
     onToggleClipboard: () -> Unit,
@@ -1490,36 +1573,11 @@ private fun UnifiedTopBar(
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Utility Cluster ([Settings] + [Clipboard] + optional [Emoji])
+        // Left: Utility Cluster ([Clipboard] far left + dedicated [Undo/Redo] + optional [Emoji]; no Settings button)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (showEmojiButton) 4.dp else 5.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .height(pillHeight)
-                    .shadow(utilityShadow, RoundedCornerShape(10.dp))
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.functionKeySurface)
-                    .then(
-                        if (palette.showKeyBorders) {
-                            Modifier.border(0.75.dp, palette.keyBorder, RoundedCornerShape(10.dp))
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = utilityHorizontalPad),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    tint = palette.onFunctionKey,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
             if (showClipboardButton) {
                 Box(
                     modifier = Modifier
@@ -1561,6 +1619,47 @@ private fun UnifiedTopBar(
                         )
                     }
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .height(pillHeight)
+                    .shadow(utilityShadow, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isUndoRedoOpen) palette.actionContainer else palette.functionKeySurface
+                    )
+                    .then(
+                        if (palette.showKeyBorders || isUndoRedoOpen) {
+                            Modifier.border(
+                                0.75.dp,
+                                if (isUndoRedoOpen) palette.accent else palette.keyBorder,
+                                RoundedCornerShape(10.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .onGloballyPositioned { coords ->
+                        if (rootCoordinates != null && rootCoordinates.isAttached && coords.isAttached) {
+                            val pos = rootCoordinates.localPositionOf(coords, Offset.Zero)
+                            onUndoButtonPositioned(pos.x)
+                        }
+                    }
+                    .clickable(onClick = onToggleUndoRedoPopup)
+                    .padding(horizontal = utilityHorizontalPad),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "Undo or Redo",
+                    tint = when {
+                        isUndoRedoOpen -> palette.onActionContainer
+                        canUndoOrRedo -> palette.onFunctionKey
+                        else -> palette.onFunctionKey.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier.size(17.dp)
+                )
             }
 
             if (showEmojiButton) {
@@ -2141,6 +2240,105 @@ private fun LanguagePickerOverlay(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun UndoRedoOverlay(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    leftOffsetPx: Float,
+    topOffsetPx: Int,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalKeyboardPalette.current
+    val density = LocalDensity.current
+    val topDp = with(density) { (topOffsetPx + with(density) { 4.dp.toPx() }).toDp() }
+    val startDp = with(density) { leftOffsetPx.coerceAtLeast(with(density) { 6.dp.toPx() }).toDp() }
+
+    Box(
+        modifier = modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(top = topDp, start = startDp, end = 10.dp, bottom = 8.dp),
+        contentAlignment = Alignment.TopStart
+    ) {
+        Row(
+            modifier = Modifier
+                .shadow(8.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.keySurface)
+                .border(1.dp, palette.keyBorder, RoundedCornerShape(20.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            UndoRedoPopupActionButton(
+                label = "Undo",
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                enabled = canUndo,
+                onClick = onUndo
+            )
+            UndoRedoPopupActionButton(
+                label = "Redo",
+                icon = Icons.AutoMirrored.Rounded.Redo,
+                enabled = canRedo,
+                onClick = onRedo
+            )
+        }
+    }
+}
+
+@Composable
+private fun UndoRedoPopupActionButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalKeyboardPalette.current
+    val bg = if (enabled) palette.functionKeySurface else palette.functionKeySurface.copy(alpha = 0.45f)
+    val fg = if (enabled) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f)
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .then(
+                if (enabled) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = fg,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 

@@ -117,6 +117,8 @@ fun ArabicKeyboardBody(
     imeAction: Int,
     stripHeight: Dp,
     showEmojiKey: Boolean = true,
+    showNumberRow: Boolean = false,
+    numberRowHeight: Dp = 34.dp,
     hapticEnabled: Boolean = true,
     onShortcutClick: (String) -> Unit,
     onNextWordClick: (String) -> Unit,
@@ -162,21 +164,31 @@ fun ArabicKeyboardBody(
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             when (symbolLayer) {
-                SymbolLayer.ALPHA -> ArabicAlphaGrid(
-                    shiftMode = shiftMode,
-                    imeAction = imeAction,
-                    showEmojiKey = showEmojiKey,
-                    hapticEnabled = hapticEnabled,
-                    onInsertText = onInsertText,
-                    onShiftClick = onShiftClick,
-                    onShiftLongPress = onShiftLongPress,
-                    onBackspace = onBackspace,
-                    onSpace = onSpace,
-                    onOpenEmoji = onOpenEmoji,
-                    onActionKey = onActionKey,
-                    onOpenSettings = onOpenSettings,
-                    onOpenSymbols = { onChangeSymbolLayer(SymbolLayer.SYMBOLS_1) }
-                )
+                SymbolLayer.ALPHA -> {
+                    if (showNumberRow) {
+                        KeyboardNumberRow(
+                            height = numberRowHeight,
+                            digits = langSpec.digits,
+                            asciiDigits = langSpec.asciiDigits,
+                            onDigitClick = onInsertText
+                        )
+                    }
+                    ArabicAlphaGrid(
+                        shiftMode = shiftMode,
+                        imeAction = imeAction,
+                        showEmojiKey = showEmojiKey,
+                        hapticEnabled = hapticEnabled,
+                        onInsertText = onInsertText,
+                        onShiftClick = onShiftClick,
+                        onShiftLongPress = onShiftLongPress,
+                        onBackspace = onBackspace,
+                        onSpace = onSpace,
+                        onOpenEmoji = onOpenEmoji,
+                        onActionKey = onActionKey,
+                        onOpenSettings = onOpenSettings,
+                        onOpenSymbols = { onChangeSymbolLayer(SymbolLayer.SYMBOLS_1) }
+                    )
+                }
 
                 SymbolLayer.SYMBOLS_1 -> SymbolsPage1Grid(
                     langSpec = langSpec,

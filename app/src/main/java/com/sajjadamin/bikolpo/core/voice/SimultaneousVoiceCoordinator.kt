@@ -27,7 +27,8 @@ class SimultaneousVoiceCoordinator(
         data object Held : VoiceDispatchResult()
         data class Emit(
             val events: List<VoiceRecognitionEvent>,
-            val finalizeTypingBufferFirst: Boolean
+            val finalizeTypingBufferFirst: Boolean,
+            val replaceSelection: Boolean = false
         ) : VoiceDispatchResult()
     }
 
@@ -213,10 +214,30 @@ class SimultaneousVoiceCoordinator(
         events: List<VoiceRecognitionEvent>,
         capturedEpoch: Long
     ): VoiceDispatchResult = synchronized(lock) {
-        if (editorSelectionActive || capturedEpoch != epochCounter.get()) {
+        if (capturedEpoch != epochCounter.get()) {
             return@synchronized VoiceDispatchResult.DropStale
         }
         val now = clockMs()
+        val hasDeliberateSpeech = events.any {
+            (it is VoiceRecognitionEvent.Partial || it is VoiceRecognitionEvent.Commit) &&
+                eventHasSpeechContent(it)
+        }
+        if (editorSelectionActive) {
+            if (!hasDeliberateSpeech) {
+                return@synchronized VoiceDispatchResult.DropStale
+            }
+            // Deliberate post-selection speech replaces the active editor selection and exits selection guard.
+            editorSelectionActive = false
+            typingComposingActive = false
+            heldEvents.clear()
+            heldEpoch = -1L
+            lastSpeechActivityMs = now
+            return@synchronized VoiceDispatchResult.Emit(
+                events = events,
+                finalizeTypingBufferFirst = false,
+                replaceSelection = true
+            )
+        }
         if (events.any { eventHasSpeechContent(it) }) {
             lastSpeechActivityMs = now
         }

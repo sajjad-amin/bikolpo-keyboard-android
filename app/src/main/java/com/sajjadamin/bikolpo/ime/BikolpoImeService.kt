@@ -55,9 +55,11 @@ import com.sajjadamin.bikolpo.core.prefs.BikolpoPreferences
 import com.sajjadamin.bikolpo.core.prefs.HindiTypingStyle
 import com.sajjadamin.bikolpo.core.prefs.UrduTypingStyle
 import com.sajjadamin.bikolpo.core.typing.BanglaTypingEngine
+import com.sajjadamin.bikolpo.core.typing.ImeUndoManager
 import com.sajjadamin.bikolpo.core.typing.OffensiveWordFilter
 import com.sajjadamin.bikolpo.core.typing.PhoneticComposingBuffer
 import com.sajjadamin.bikolpo.core.typing.TextShortcutStore
+import com.sajjadamin.bikolpo.core.typing.VoiceSelectionReplacer
 import com.sajjadamin.bikolpo.core.voice.AudioCaptureStreamer
 import com.sajjadamin.bikolpo.core.voice.AutoPunctuationEngine
 import com.sajjadamin.bikolpo.core.voice.SimultaneousVoiceCoordinator
@@ -127,6 +129,9 @@ class BikolpoImeService :
     private var composingLength: Int = 0
     @Volatile
     private var editorSelectionActive: Boolean = false
+    private val undoManager = ImeUndoManager()
+    private var pendingVoiceReplaceOriginal: String? = null
+    private var lastFieldIdentity: String? = null
     private var voiceSessionCommittedChars: Int = 0
     private var lastHandledDataEpoch: Long = 0L
     private var lastHandledShortcutsEpoch: Long = 0L
@@ -388,6 +393,11 @@ class BikolpoImeService :
             }
         }
         serviceScope.launch {
+            preferences.showNumberRow.collect { enabled ->
+                uiState.update { it.copy(isShowNumberRowEnabled = enabled) }
+            }
+        }
+        serviceScope.launch {
             preferences.keepVoiceActiveWhileTyping.collect { enabled ->
                 uiState.update { it.copy(isKeepVoiceActiveWhileTypingEnabled = enabled) }
             }
@@ -474,6 +484,8 @@ class BikolpoImeService :
                         onPickToFixType = { handlePickToFixType() },
                         onPickToFixDismiss = { handlePickToFixDismiss() },
                         onUndoLastCorrection = { handleUndoLastCorrection() },
+                        onUndo = { handleUndo() },
+                        onRedo = { handleRedo() },
                         onToggleClipboard = { handleToggleClipboard() },
                         onCloseClipboard = { handleCloseClipboard() },
                         onClipboardPasteItem = { item -> handleClipboardPasteItem(item) },
@@ -563,6 +575,12 @@ class BikolpoImeService :
             info.initialSelStart != info.initialSelEnd
         editorSelectionActive = initialSelActive
         voiceCoordinator.setEditorSelectionActive(initialSelActive)
+        pendingVoiceReplaceOriginal = null
+        val fieldIdentity = "${info?.packageName}:${info?.fieldId}:${info?.inputType}"
+        if (!restarting || fieldIdentity != lastFieldIdentity) {
+            lastFieldIdentity = fieldIdentity
+            undoManager.reset()
+        }
         composingLength = 0
         voiceSessionCommittedChars = 0
         punctuationJob?.cancel()
@@ -597,6 +615,9 @@ class BikolpoImeService :
                 isEmojiPanelOpen = false,
                 isEmojiKeyEnabled = preferences.isEmojiKeyEnabled(),
                 isShowEmojiInTopBarEnabled = preferences.isShowEmojiInTopBarEnabled(),
+                isShowNumberRowEnabled = preferences.isShowNumberRowEnabled(),
+                canUndo = undoManager.canUndo,
+                canRedo = undoManager.canRedo,
                 isKeepVoiceActiveWhileTypingEnabled = preferences.isKeepVoiceActiveWhileTypingEnabled(),
                 isLongPressSymbolsEnabled = preferences.isLongPressSymbolsEnabled(),
                 isVoicePunctuationRowEnabled = preferences.isVoicePunctuationRowEnabled(),
@@ -678,6 +699,7 @@ class BikolpoImeService :
             if (hasSelection) {
                 // Never call setComposingText over an active selection; just forget local tracking.
                 composingLength = 0
+                pendingVoiceReplaceOriginal = null
             }
             voiceSessionCommittedChars = 0
             punctuationJob?.cancel()
@@ -1256,7 +1278,10 @@ class BikolpoImeService :
                                         if (result.finalizeTypingBufferFirst && phoneticBuffer.state().isActive) {
                                             commitPhoneticBufferToIc()
                                         }
-                                        applyVoiceEventsToInputConnection(result.events)
+                                        applyVoiceEventsToInputConnection(
+                                            events = result.events,
+                                            replaceSelection = result.replaceSelection
+                                        )
                                     }
                                 }
                             }
@@ -1273,7 +1298,10 @@ class BikolpoImeService :
                                     if (drained.finalizeTypingBufferFirst && phoneticBuffer.state().isActive) {
                                         commitPhoneticBufferToIc()
                                     }
-                                    applyVoiceEventsToInputConnection(drained.events)
+                                    applyVoiceEventsToInputConnection(
+                                        events = drained.events,
+                                        replaceSelection = drained.replaceSelection
+                                    )
                                 }
                             }
                         }
@@ -1360,10 +1388,12 @@ class BikolpoImeService :
 
     private fun applyVoiceEventsToInputConnection(
         events: List<VoiceRecognitionEvent>,
-        allowSchedulePunctuation: Boolean = true
+        allowSchedulePunctuation: Boolean = true,
+        replaceSelection: Boolean = false
     ) {
         val ic = currentInputConnection ?: return
-        if (hasActiveEditorSelection(ic)) return
+        var replaceActive = replaceSelection
+        if (!replaceActive && hasActiveEditorSelection(ic)) return
         val blockOffensive = preferences.isBlockOffensiveWordsEnabled()
         var committedInBatch = false
         var sawEndOfUtterance = false
@@ -1374,37 +1404,118 @@ class BikolpoImeService :
                     val safeText = AutoPunctuationEngine.normalizeBasicAsrPunctuation(
                         OffensiveWordFilter.maskPhrase(event.text, blockOffensive)
                     )
-                    val prepared = prepareVoiceSegment(ic, safeText, event.joinFirst)
-                    if (prepared.isNotEmpty()) {
-                        learnCommittedPhraseTransitions(
-                            committedBefore = committedBefore,
-                            committedPhrase = event.text,
-                            language = preferences.getLanguage()
+                    if (replaceActive) {
+                        val selectedOriginal = ic.getSelectedText(0)?.toString().orEmpty()
+                        val beforeOne = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                        val afterOne = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                        val formatted = VoiceSelectionReplacer.formatReplacement(
+                            beforeChar = beforeOne.lastOrNull(),
+                            afterChar = afterOne.firstOrNull(),
+                            spokenText = safeText
                         )
-                        recordImeEdit()
-                        ic.commitText(prepared, 1)
-                        voiceSessionCommittedChars =
-                            (voiceSessionCommittedChars + prepared.length).coerceAtMost(AUTO_PUNCT_WINDOW_CHARS)
-                        committedInBatch = true
-                    } else if (composingLength > 0) {
-                        recordImeEdit()
-                        ic.setComposingText("", 1)
+                        if (formatted.isNotEmpty()) {
+                            learnCommittedPhraseTransitions(
+                                committedBefore = committedBefore,
+                                committedPhrase = event.text,
+                                language = preferences.getLanguage()
+                            )
+                            recordImeEdit()
+                            ic.beginBatchEdit()
+                            try {
+                                ic.commitText(formatted, 1)
+                            } finally {
+                                ic.endBatchEdit()
+                            }
+                            undoManager.recordMutation(
+                                kind = ImeUndoManager.UndoKind.VOICE_COMMIT,
+                                deletedText = selectedOriginal,
+                                insertedText = formatted
+                            )
+                            syncUndoRedoState()
+                            voiceSessionCommittedChars =
+                                (voiceSessionCommittedChars + formatted.length).coerceAtMost(AUTO_PUNCT_WINDOW_CHARS)
+                            committedInBatch = true
+                        }
+                        pendingVoiceReplaceOriginal = null
+                        replaceActive = false
+                        composingLength = 0
+                        voiceCoordinator.onVoicePartialApplied(false)
+                    } else {
+                        val replaceOriginal = pendingVoiceReplaceOriginal
+                        val prepared = if (replaceOriginal != null && safeText.trim().isNotEmpty()) {
+                            val beforeOne = getCommittedTextBeforeComposing(ic, 1)
+                            val afterOne = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                            VoiceSelectionReplacer.formatReplacement(
+                                beforeChar = beforeOne.lastOrNull(),
+                                afterChar = afterOne.firstOrNull(),
+                                spokenText = safeText
+                            )
+                        } else {
+                            prepareVoiceSegment(ic, safeText, event.joinFirst)
+                        }
+                        if (prepared.isNotEmpty()) {
+                            learnCommittedPhraseTransitions(
+                                committedBefore = committedBefore,
+                                committedPhrase = event.text,
+                                language = preferences.getLanguage()
+                            )
+                            recordImeEdit()
+                            ic.commitText(prepared, 1)
+                            undoManager.recordMutation(
+                                kind = ImeUndoManager.UndoKind.VOICE_COMMIT,
+                                deletedText = replaceOriginal.orEmpty(),
+                                insertedText = prepared
+                            )
+                            syncUndoRedoState()
+                            voiceSessionCommittedChars =
+                                (voiceSessionCommittedChars + prepared.length).coerceAtMost(AUTO_PUNCT_WINDOW_CHARS)
+                            committedInBatch = true
+                        } else if (composingLength > 0) {
+                            recordImeEdit()
+                            ic.setComposingText("", 1)
+                        }
+                        pendingVoiceReplaceOriginal = null
+                        composingLength = 0
+                        voiceCoordinator.onVoicePartialApplied(false)
                     }
-                    composingLength = 0
-                    voiceCoordinator.onVoicePartialApplied(false)
                 }
                 is VoiceRecognitionEvent.Partial -> {
                     val safeText = AutoPunctuationEngine.normalizeBasicAsrPunctuation(
                         OffensiveWordFilter.maskPhrase(event.text, blockOffensive)
                     )
-                    val prepared = prepareVoiceSegment(ic, safeText, event.joinFirst)
-                    if (prepared.isNotEmpty()) {
-                        punctuationPauseTimerJob?.cancel()
+                    if (replaceActive) {
+                        val selectedOriginal = ic.getSelectedText(0)?.toString().orEmpty()
+                        val beforeOne = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                        val afterOne = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                        val formatted = VoiceSelectionReplacer.formatReplacement(
+                            beforeChar = beforeOne.lastOrNull(),
+                            afterChar = afterOne.firstOrNull(),
+                            spokenText = safeText
+                        )
+                        if (formatted.isNotEmpty()) {
+                            pendingVoiceReplaceOriginal = selectedOriginal
+                            punctuationPauseTimerJob?.cancel()
+                            recordImeEdit()
+                            ic.beginBatchEdit()
+                            try {
+                                ic.setComposingText(formatted, 1)
+                            } finally {
+                                ic.endBatchEdit()
+                            }
+                            composingLength = formatted.length
+                            voiceCoordinator.onVoicePartialApplied(true)
+                            replaceActive = false
+                        }
+                    } else {
+                        val prepared = prepareVoiceSegment(ic, safeText, event.joinFirst)
+                        if (prepared.isNotEmpty()) {
+                            punctuationPauseTimerJob?.cancel()
+                        }
+                        recordImeEdit()
+                        ic.setComposingText(prepared, 1)
+                        composingLength = prepared.length
+                        voiceCoordinator.onVoicePartialApplied(prepared.isNotEmpty())
                     }
-                    recordImeEdit()
-                    ic.setComposingText(prepared, 1)
-                    composingLength = prepared.length
-                    voiceCoordinator.onVoicePartialApplied(prepared.isNotEmpty())
                 }
                 is VoiceRecognitionEvent.EndOfUtterance -> {
                     sawEndOfUtterance = true
@@ -1550,6 +1661,12 @@ class BikolpoImeService :
             }
         }
 
+        undoManager.recordMutation(
+            kind = ImeUndoManager.UndoKind.AUTO_PUNCTUATION,
+            deletedText = window.targetSegment,
+            insertedText = replacement
+        )
+        syncUndoRedoState()
         val deltaLen = replacement.length - window.targetSegment.length
         voiceSessionCommittedChars = (voiceSessionCommittedChars + deltaLen)
             .coerceIn(0, AUTO_PUNCT_WINDOW_CHARS)
@@ -1585,7 +1702,14 @@ class BikolpoImeService :
 
     private fun handleBanglaScriptInsert(text: String) {
         applyManualKeyAndResetVoiceIfListening { ic ->
+            val selected = ic.getSelectedText(0)?.toString().orEmpty()
             ic.commitText(text, 1)
+            if (selected.isEmpty()) {
+                undoManager.recordTypingInsert(text)
+            } else {
+                undoManager.recordMutation(ImeUndoManager.UndoKind.REPLACE, selected, text)
+            }
+            syncUndoRedoState()
         }
         if (uiState.value.shiftMode == ShiftMode.SINGLE) {
             uiState.update { it.copy(shiftMode = ShiftMode.OFF) }
@@ -1617,7 +1741,10 @@ class BikolpoImeService :
             if (currentWord.isNotEmpty()) {
                 ic.deleteSurroundingText(currentWord.length, 0)
             }
-            ic.commitText("$chosenWord ", 1)
+            val commitWord = "$chosenWord "
+            ic.commitText(commitWord, 1)
+            undoManager.recordMutation(ImeUndoManager.UndoKind.REPLACE, currentWord, commitWord)
+            syncUndoRedoState()
         }
         uiState.update {
             it.copy(
@@ -1737,7 +1864,15 @@ class BikolpoImeService :
             }
             ic.finishComposingText()
             composingLength = 0
-            ic.commitText(ch.toString(), 1)
+            val selected = ic.getSelectedText(0)?.toString().orEmpty()
+            val typed = ch.toString()
+            ic.commitText(typed, 1)
+            if (selected.isEmpty()) {
+                undoManager.recordTypingInsert(typed)
+            } else {
+                undoManager.recordMutation(ImeUndoManager.UndoKind.REPLACE, selected, typed)
+            }
+            syncUndoRedoState()
             uiState.update { it.copy(nextWordSuggestions = emptyList()) }
         }
 
@@ -1768,6 +1903,7 @@ class BikolpoImeService :
             phoneticBuffer.clear()
             val toInsert = if (needsLeadingSpace(committedBefore)) " $phrase " else "$phrase "
             ic.commitText(toInsert, 1)
+            undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", toInsert)
         } else {
             val rawBefore = ic.getTextBeforeCursor(40, 0)?.toString().orEmpty()
             val token = extractTrailingNonWhitespaceToken(rawBefore)
@@ -1781,7 +1917,9 @@ class BikolpoImeService :
             }
             val toInsert = if (needsLeadingSpace(beforeToken)) " $phrase " else "$phrase "
             ic.commitText(toInsert, 1)
+            undoManager.recordMutation(ImeUndoManager.UndoKind.REPLACE, token, toInsert)
         }
+        syncUndoRedoState()
 
         if (directive.bumpedEpoch) {
             restartVoiceSegmentIfListening()
@@ -1942,6 +2080,11 @@ class BikolpoImeService :
         composingLength = 0
         val before = ic.getTextBeforeCursor(16, 0)?.toString()
         val edit = VoicePunctuationHelper.planPunctuationEdit(before, mark)
+        val deleted = if (edit.deleteBefore > 0 && before != null) {
+            before.takeLast(edit.deleteBefore.coerceAtMost(before.length))
+        } else {
+            ""
+        }
         ic.beginBatchEdit()
         try {
             if (edit.deleteBefore > 0) {
@@ -1951,6 +2094,12 @@ class BikolpoImeService :
         } finally {
             ic.endBatchEdit()
         }
+        undoManager.recordMutation(
+            kind = if (deleted.isEmpty()) ImeUndoManager.UndoKind.DIRECT_INSERT else ImeUndoManager.UndoKind.REPLACE,
+            deletedText = deleted,
+            insertedText = edit.commitText
+        )
+        syncUndoRedoState()
         lastManualSpaceTapTimeMs = 0L
         if (directive.bumpedEpoch) {
             restartVoiceSegmentIfListening()
@@ -1962,7 +2111,14 @@ class BikolpoImeService :
         if (emoji.isEmpty()) return
         preferences.recordRecentEmoji(emoji)
         applyManualKeyAndResetVoiceIfListening { ic ->
+            val selected = ic.getSelectedText(0)?.toString().orEmpty()
             ic.commitText(emoji, 1)
+            undoManager.recordMutation(
+                if (selected.isEmpty()) ImeUndoManager.UndoKind.DIRECT_INSERT else ImeUndoManager.UndoKind.REPLACE,
+                selected,
+                emoji
+            )
+            syncUndoRedoState()
         }
     }
 
@@ -1980,6 +2136,7 @@ class BikolpoImeService :
             phoneticBuffer.clear()
             val toInsert = if (needsLeadingSpace(committedBefore)) " $emoji " else "$emoji "
             ic.commitText(toInsert, 1)
+            undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", toInsert)
         } else {
             val rawBefore = ic.getTextBeforeCursor(40, 0)?.toString().orEmpty()
             val token = extractTrailingNonWhitespaceToken(rawBefore)
@@ -1993,7 +2150,13 @@ class BikolpoImeService :
             }
             val toInsert = if (needsLeadingSpace(beforeToken)) " $emoji " else "$emoji "
             ic.commitText(toInsert, 1)
+            undoManager.recordMutation(
+                if (token.isEmpty()) ImeUndoManager.UndoKind.DIRECT_INSERT else ImeUndoManager.UndoKind.REPLACE,
+                token,
+                toInsert
+            )
         }
+        syncUndoRedoState()
 
         if (directive.bumpedEpoch) {
             restartVoiceSegmentIfListening()
@@ -2024,7 +2187,10 @@ class BikolpoImeService :
         phoneticBuffer.clear()
         learnCommittedWordTransition(committedBefore, raw, preferences.getLanguage())
         recordImeEdit()
-        ic.commitText("$raw ", 1)
+        val rawCommit = "$raw "
+        ic.commitText(rawCommit, 1)
+        undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", rawCommit)
+        syncUndoRedoState()
         if (directive.bumpedEpoch) {
             restartVoiceSegmentIfListening()
         }
@@ -2051,6 +2217,18 @@ class BikolpoImeService :
             val after = ic.getTextAfterCursor(64, 0)?.toString()
             val selected = ic.getSelectedText(0)?.toString()
             val plan = planEnglishWordReplacement(before, after, selected, word)
+            val deleted = buildString {
+                if (!selected.isNullOrEmpty()) {
+                    append(selected)
+                } else {
+                    if (plan.deleteBefore > 0 && before != null) {
+                        append(before.takeLast(plan.deleteBefore.coerceAtMost(before.length)))
+                    }
+                    if (plan.deleteAfter > 0 && after != null) {
+                        append(after.take(plan.deleteAfter.coerceAtMost(after.length)))
+                    }
+                }
+            }
 
             recordImeEdit()
             ic.beginBatchEdit()
@@ -2062,6 +2240,12 @@ class BikolpoImeService :
             } finally {
                 ic.endBatchEdit()
             }
+            undoManager.recordMutation(
+                if (deleted.isEmpty()) ImeUndoManager.UndoKind.DIRECT_INSERT else ImeUndoManager.UndoKind.REPLACE,
+                deleted,
+                plan.commitText
+            )
+            syncUndoRedoState()
 
             if (directive.bumpedEpoch) {
                 restartVoiceSegmentIfListening()
@@ -2099,7 +2283,10 @@ class BikolpoImeService :
         recordImeEdit()
         if (chosen.isNotEmpty()) {
             learnCommittedWordTransition(committedBefore, chosen, preferences.getLanguage())
-            ic.commitText("$chosen ", 1)
+            val commitText = "$chosen "
+            ic.commitText(commitText, 1)
+            undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", commitText)
+            syncUndoRedoState()
         } else {
             ic.finishComposingText()
         }
@@ -2131,6 +2318,8 @@ class BikolpoImeService :
         val toInsert = if (needsLeadingSpace(textBefore)) " $word " else "$word "
         recordImeEdit()
         ic.commitText(toInsert, 1)
+        undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", toInsert)
+        syncUndoRedoState()
         if (directive.bumpedEpoch) {
             restartVoiceSegmentIfListening()
         }
@@ -2350,6 +2539,8 @@ class BikolpoImeService :
             recordImeEdit()
             if (!committed.isNullOrEmpty()) {
                 ic.commitText(committed, 1)
+                undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", committed)
+                syncUndoRedoState()
             } else {
                 ic.finishComposingText()
             }
@@ -2383,6 +2574,8 @@ class BikolpoImeService :
                 applyManualKeyAndResetVoiceIfListening { ic ->
                     ic.deleteSurroundingText(1, 0)
                     ic.commitText(punct, 1)
+                    undoManager.recordMutation(ImeUndoManager.UndoKind.REPLACE, " ", punct)
+                    syncUndoRedoState()
                 }
                 lastManualSpaceTapTimeMs = 0L
                 evaluateAutoCapitalization()
@@ -2403,7 +2596,14 @@ class BikolpoImeService :
             return
         }
         applyManualKeyAndResetVoiceIfListening { ic ->
+            val selected = ic.getSelectedText(0)?.toString().orEmpty()
             ic.commitText(text, 1)
+            if (selected.isEmpty()) {
+                undoManager.recordTypingInsert(text)
+            } else {
+                undoManager.recordMutation(ImeUndoManager.UndoKind.REPLACE, selected, text)
+            }
+            syncUndoRedoState()
         }
     }
 
@@ -2464,10 +2664,19 @@ class BikolpoImeService :
         applyManualKeyAndResetVoiceIfListening { ic ->
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
+                val deleted = selected.toString()
                 ic.commitText("", 1)
+                undoManager.recordMutation(ImeUndoManager.UndoKind.DELETE, deleted, "")
+                syncUndoRedoState()
             } else {
-                val deleteLen = computeSmartBackspaceCount(ic.getTextBeforeCursor(32, 0)?.toString())
+                val beforeText = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+                val deleteLen = computeSmartBackspaceCount(beforeText)
+                val deleted = beforeText.takeLast(deleteLen.coerceAtMost(beforeText.length))
                 ic.deleteSurroundingText(deleteLen, 0)
+                if (deleted.isNotEmpty()) {
+                    undoManager.recordMutation(ImeUndoManager.UndoKind.DELETE, deleted, "")
+                    syncUndoRedoState()
+                }
             }
         }
     }
@@ -2550,6 +2759,8 @@ class BikolpoImeService :
                 }
                 learnCommittedWordTransition(committedBefore, committed, activeLang)
                 ic.commitText(committed, 1)
+                undoManager.recordMutation(ImeUndoManager.UndoKind.DIRECT_INSERT, "", committed)
+                syncUndoRedoState()
             } else {
                 ic.finishComposingText()
             }
@@ -2686,6 +2897,7 @@ class BikolpoImeService :
         punctuationJob?.cancel()
         punctuationPauseTimerJob?.cancel()
 
+        val originalWord = current.originalWord
         ic.beginBatchEdit()
         try {
             if (current.isSelection) {
@@ -2697,6 +2909,12 @@ class BikolpoImeService :
         } finally {
             ic.endBatchEdit()
         }
+        undoManager.recordMutation(
+            kind = ImeUndoManager.UndoKind.PICK_TO_FIX,
+            deletedText = originalWord,
+            insertedText = replacement
+        )
+        syncUndoRedoState()
 
         if (!isPersonalizedLearningBlocked(currentInputEditorInfo) &&
             !OffensiveWordFilter.isOffensive(replacement)
@@ -2741,6 +2959,12 @@ class BikolpoImeService :
             } finally {
                 ic.endBatchEdit()
             }
+            undoManager.recordMutation(
+                kind = ImeUndoManager.UndoKind.PICK_TO_FIX,
+                deletedText = undo.replacementWord,
+                insertedText = undo.originalWord
+            )
+            syncUndoRedoState()
         }
         uiState.update { it.copy(lastCorrectionUndo = null, pickToFix = null) }
     }
@@ -2757,9 +2981,11 @@ class BikolpoImeService :
         punctuationJob?.cancel()
         punctuationPauseTimerJob?.cancel()
 
+        var deletedForUndo = ""
         ic.beginBatchEdit()
         try {
             if (current.isSelection) {
+                deletedForUndo = ic.getSelectedText(0)?.toString().orEmpty()
                 ic.commitText("", 1)
             } else {
                 val beforeAll = ic.getTextBeforeCursor(current.beforeCount + 1, 0)?.toString().orEmpty()
@@ -2789,13 +3015,31 @@ class BikolpoImeService :
                 } else {
                     0
                 }
-                ic.deleteSurroundingText(
-                    current.beforeCount + extraBefore,
-                    current.afterCount + extraAfter
-                )
+                val delBeforeCount = current.beforeCount + extraBefore
+                val delAfterCount = current.afterCount + extraAfter
+                val exactBefore = if (delBeforeCount > 0) {
+                    ic.getTextBeforeCursor(delBeforeCount, 0)?.toString().orEmpty()
+                } else {
+                    ""
+                }
+                val exactAfter = if (delAfterCount > 0) {
+                    ic.getTextAfterCursor(delAfterCount, 0)?.toString().orEmpty()
+                } else {
+                    ""
+                }
+                deletedForUndo = exactBefore + exactAfter
+                ic.deleteSurroundingText(delBeforeCount, delAfterCount)
             }
         } finally {
             ic.endBatchEdit()
+        }
+        if (deletedForUndo.isNotEmpty()) {
+            undoManager.recordMutation(
+                kind = ImeUndoManager.UndoKind.DELETE,
+                deletedText = deletedForUndo,
+                insertedText = ""
+            )
+            syncUndoRedoState()
         }
         uiState.update { it.copy(pickToFix = null, lastCorrectionUndo = null) }
     }
@@ -2971,7 +3215,94 @@ class BikolpoImeService :
         }
 
         applyManualKeyAndResetVoiceIfListening { targetIc ->
+            val selected = targetIc.getSelectedText(0)?.toString().orEmpty()
             targetIc.commitText(item.text, 1)
+            undoManager.recordMutation(
+                kind = ImeUndoManager.UndoKind.CLIPBOARD_PASTE,
+                deletedText = selected,
+                insertedText = item.text
+            )
+            syncUndoRedoState()
+        }
+    }
+
+    private fun handleUndo() {
+        executeUndoRedo(isRedo = false)
+    }
+
+    private fun handleRedo() {
+        executeUndoRedo(isRedo = true)
+    }
+
+    private fun executeUndoRedo(isRedo: Boolean) {
+        val ic = currentInputConnection ?: return
+        if (phoneticBuffer.state().isActive) {
+            commitPhoneticBufferToIc()
+        }
+        if (uiState.value.isListening || uiState.value.isPreparingVoice) {
+            voiceCoordinator.bumpEpoch()
+        }
+        punctuationJob?.cancel()
+        punctuationPauseTimerJob?.cancel()
+        voiceSessionCommittedChars = 0
+
+        if (composingLength > 0) {
+            recordImeEdit()
+            ic.setComposingText("", 1)
+            composingLength = 0
+        }
+        val expectedSuffixLen = if (isRedo) {
+            undoManager.peekRedoExpectedSuffixLength()
+        } else {
+            undoManager.peekUndoExpectedSuffixLength()
+        }
+        val maxNeed = (expectedSuffixLen + 16).coerceAtLeast(32)
+        val beforeCursor = ic.getTextBeforeCursor(maxNeed, 0)?.toString().orEmpty()
+        val plan = if (isRedo) undoManager.planRedo(beforeCursor) else undoManager.planUndo(beforeCursor)
+        syncUndoRedoState()
+        if (plan == null) return
+
+        recordImeEdit()
+        ic.beginBatchEdit()
+        try {
+            ic.finishComposingText()
+            if (plan.deleteBefore > 0) {
+                ic.deleteSurroundingText(plan.deleteBefore, 0)
+            }
+            if (plan.commitText.isNotEmpty()) {
+                ic.commitText(plan.commitText, 1)
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
+        refreshAfterUndoRedo()
+    }
+
+    private fun refreshAfterUndoRedo() {
+        if (uiState.value.mode == KeyboardMode.VOICE) {
+            suppressPickToFixUntilMs = SystemClock.uptimeMillis() + PICK_TO_FIX_SUPPRESS_MS
+            pickToFixGen.incrementAndGet()
+            uiState.update { it.copy(pickToFix = null, lastCorrectionUndo = null) }
+        }
+        refreshPrecedingScriptChar()
+        refreshBanglaScriptSuggestions()
+        refreshShortcutSuggestions()
+        refreshEmojiSuggestions()
+        refreshEnglishSuggestions()
+        refreshNextWordPredictions()
+        evaluateAutoCapitalization()
+        if (uiState.value.isListening) {
+            restartVoiceSegmentIfListening()
+        }
+    }
+
+    private fun syncUndoRedoState() {
+        uiState.update { cur ->
+            if (cur.canUndo == undoManager.canUndo && cur.canRedo == undoManager.canRedo) {
+                cur
+            } else {
+                cur.copy(canUndo = undoManager.canUndo, canRedo = undoManager.canRedo)
+            }
         }
     }
 

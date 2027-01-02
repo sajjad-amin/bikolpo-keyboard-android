@@ -346,5 +346,13 @@ class BikolpoPreferencesTest {
         assertTrue(prefs.isAutoPunctuationEnabled())
         prefs.setAutoPunctuationEndSentenceEnabled(true)
         assertTrue(prefs.isAutoPunctuationEndSentenceEnabled())
+
+        // v1.1.1 defaults & persistence
+        assertFalse(prefs.isShowNumberRowEnabled())
+        prefs.setShowNumberRowEnabled(true)
+        assertTrue(prefs.isShowNumberRowEnabled())
+        assertTrue(prefs.showNumberRow.value)
+        prefs.setShowNumberRowEnabled(false)
+        assertFalse(prefs.isShowNumberRowEnabled())
     }
 }

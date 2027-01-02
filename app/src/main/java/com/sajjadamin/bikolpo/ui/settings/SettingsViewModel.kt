@@ -103,6 +103,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val showEmojiInTopBar: StateFlow<Boolean> = preferences.showEmojiInTopBar
     val keepVoiceActiveWhileTyping: StateFlow<Boolean> = preferences.keepVoiceActiveWhileTyping
     val longPressSymbolsEnabled: StateFlow<Boolean> = preferences.longPressSymbolsEnabled
+    val showNumberRow: StateFlow<Boolean> = preferences.showNumberRow
     val voicePunctuationRowEnabled: StateFlow<Boolean> = preferences.voicePunctuationRowEnabled
     val voicePunctuationLayout: StateFlow<VoicePunctuationLayout> = preferences.voicePunctuationLayout
     val themeConfig: StateFlow<KeyboardThemeConfig> = preferences.themeConfig
@@ -295,6 +296,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setLongPressSymbolsEnabled(enabled: Boolean) {
         preferences.setLongPressSymbolsEnabled(enabled)
+    }
+
+    fun setShowNumberRowEnabled(enabled: Boolean) {
+        preferences.setShowNumberRowEnabled(enabled)
     }
 
     fun setVoicePunctuationRowEnabled(enabled: Boolean) {

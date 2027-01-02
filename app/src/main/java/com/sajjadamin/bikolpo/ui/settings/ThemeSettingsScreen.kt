@@ -1,6 +1,7 @@
 package com.sajjadamin.bikolpo.ui.settings
 
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -212,7 +213,7 @@ internal fun AppearanceAndThemesScreen(
                 }
             }
 
-            if (themeConfig.preset == KeyboardThemePreset.CUSTOM) {
+            AnimatedVisibility(visible = themeConfig.preset == KeyboardThemePreset.CUSTOM) {
                 CustomThemeBuilderCard(
                     themeConfig = themeConfig,
                     activeTarget = activeTarget,

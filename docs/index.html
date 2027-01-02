@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bikolpo — Voice-first multilingual keyboard</title>
-  <meta name="description" content="Bikolpo is a fast, private, voice-first multilingual keyboard for Android supporting Bangla, English, Arabic, Urdu, and Hindi.">
-  <meta property="og:title" content="Bikolpo — Voice-first multilingual keyboard">
-  <meta property="og:description" content="Speak or type naturally in Bangla, English, Arabic, Urdu, and Hindi—fast, calm, and completely offline on your phone.">
+  <title>Bikolpo — Voice-First Multilingual Keyboard for Android</title>
+  <meta name="description" content="Bikolpo is a 100% offline, voice-first multilingual keyboard for Android supporting Bangla, English, Arabic, Urdu, and Hindi.">
+  <meta property="og:title" content="Bikolpo — Voice-First Multilingual Keyboard">
+  <meta property="og:description" content="Speak or type naturally in Bangla, English, Arabic, Urdu, and Hindi—fast, calm, and 100% offline on your device.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="assets/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Bikolpo — Voice-first multilingual keyboard">
-  <meta name="twitter:description" content="Voice-first multilingual keyboard for Android with offline voice input and complete on-device privacy.">
+  <meta name="twitter:title" content="Bikolpo — Voice-First Multilingual Keyboard">
+  <meta name="twitter:description" content="100% offline voice-first multilingual keyboard for Android with simultaneous voice & typing and on-device privacy.">
   <meta name="twitter:image" content="assets/og-image.png">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -29,6 +29,7 @@
       </a>
       <nav class="nav-links" aria-label="Main navigation">
         <a href="index.html" aria-current="page">Home</a>
+        <a href="#features">Features</a>
         <a href="privacy.html">Privacy Policy</a>
         <a href="https://github.com/sajjad-amin/bikolpo-keyboard-android">GitHub</a>
       </nav>
@@ -41,12 +42,24 @@
         <div class="hero-logo-tile">
           <img src="assets/logo.png" alt="Bikolpo">
         </div>
-        <span class="badge">Android Keyboard</span>
+        <div class="badge">
+          <span class="badge-dot" aria-hidden="true"></span>
+          <span>100% Offline &amp; Private &middot; v1.1.1</span>
+        </div>
         <h1>Bikolpo</h1>
-        <p class="tagline">Voice-first multilingual keyboard</p>
+        <p class="tagline">Voice-first multilingual keyboard for Android</p>
         <p class="subtitle">
-          Speak or type naturally in Bangla, English, Arabic, Urdu, and Hindi—fast, calm, and completely offline on your phone.
+          Speak naturally, type seamlessly while the mic stays ready, select a word to replace by voice, and personalize every detail—all completely offline on your phone.
         </p>
+
+        <div class="lang-pills" aria-label="Supported languages">
+          <span class="lang-pill">বাংলা</span>
+          <span class="lang-pill">English</span>
+          <span class="lang-pill">العربية</span>
+          <span class="lang-pill">اردو</span>
+          <span class="lang-pill">हिन्दी</span>
+        </div>
+
         <div class="cta-row">
           <a class="btn btn-primary" href="https://play.google.com/store/apps/details?id=com.sajjadamin.bikolpo">
             Get it on Google Play
@@ -55,40 +68,62 @@
             View on GitHub
           </a>
         </div>
+
+        <div class="hero-banner-wrap">
+          <img src="assets/og-image.png" alt="Bikolpo offline voice-first multilingual keyboard overview banner">
+        </div>
       </div>
     </section>
 
-    <section class="features" aria-label="Highlights">
-      <div class="container features-grid">
-        <article class="card">
-          <h2>Offline Voice</h2>
-          <p>Download optional voice packs once and dictate smoothly anywhere without sending audio to the cloud.</p>
-        </article>
-        <article class="card">
-          <h2>5 Languages</h2>
-          <p>Switch seamlessly between Bangla, English, Arabic, Urdu, and Hindi—including phonetic and native letter layouts.</p>
-        </article>
-        <article class="card">
-          <h2>One-Tap Word Fix</h2>
-          <p>Tap any word in voice mode to swap close matches, delete cleanly, or jump straight to typing.</p>
-        </article>
-        <article class="card">
-          <h2>Smart Clipboard</h2>
-          <p>Save up to 30 recent and 30 pinned text, link, and image clips while automatically skipping sensitive copies.</p>
-        </article>
-        <article class="card">
-          <h2>Private by Design</h2>
-          <p>Zero ads, zero analytics, and zero servers. Your words, shortcuts, and clipboard history stay strictly on your device.</p>
-        </article>
+    <section id="features" class="features" aria-label="Highlights">
+      <div class="container">
+        <div class="section-heading">
+          <h2>Built for speed, clarity, and total privacy</h2>
+          <p>Lightweight, responsive, and thoughtfully designed for everyday multilingual communication.</p>
+        </div>
+        <div class="features-grid">
+          <article class="card">
+            <div class="card-tag">Voice + Typing</div>
+            <h2>Simultaneous Voice &amp; Typing</h2>
+            <p>Keep voice input ready as you tap letters, insert punctuation from the Voice Punctuation Row, or highlight any word and speak to replace it cleanly.</p>
+          </article>
+          <article class="card">
+            <div class="card-tag">Smart Correction</div>
+            <h2>On-Device Incremental Learning</h2>
+            <p>Tap misheard words in voice mode with Pick-to-Fix for instant local replacements. Next-word predictions adapt privately and pause in password fields.</p>
+          </article>
+          <article class="card">
+            <div class="card-tag">Experimental Pack</div>
+            <h2>Offline Smart Punctuation</h2>
+            <p>Restore commas, question marks, and sentence boundaries across spoken phrases using an ultra-lean on-device engine with zero cloud calls.</p>
+          </article>
+          <article class="card">
+            <div class="card-tag">5 Languages</div>
+            <h2>Native &amp; Phonetic Layouts</h2>
+            <p>Type phonetically or switch in one tap to native layouts (<code>ক খ গ</code>, <code>क ख ग</code>, <code>ا ب پ</code>), plus a complete Arabic keyboard with quick vowel marks.</p>
+          </article>
+          <article class="card">
+            <div class="card-tag">Customization</div>
+            <h2>8 Themes &amp; Custom Builder</h2>
+            <p>Pick from 8 handcrafted themes—including Bikolpo Warm and true AMOLED Black—or design your own palette with Key Borders and live preview.</p>
+          </article>
+          <article class="card">
+            <div class="card-tag">Ergonomics</div>
+            <h2>Undo/Redo, Number Row &amp; Clipboard</h2>
+            <p>Step backward or forward with top-bar Undo/Redo history, enable the optional top Number Row, long-press for symbols, and manage 30 pinned clips.</p>
+          </article>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>&copy; 2027 Sajjad Amin</span>
+      <span>&copy; 2027 Sajjad Amin &middot; Open Source under app licenses</span>
       <div class="footer-links">
         <a href="privacy.html">Privacy Policy</a>
+        <a href="https://github.com/sajjad-amin/bikolpo-keyboard-android">GitHub</a>
+        <a href="https://github.com/sajjad-amin/bikolpo-keyboard-android/issues">Issues</a>
         <a href="https://sajjadamin.com">sajjadamin.com</a>
       </div>
     </div>

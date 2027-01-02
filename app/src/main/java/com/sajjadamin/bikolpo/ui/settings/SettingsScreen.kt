@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -131,6 +132,51 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+internal object SettingsVisibility {
+    fun showVoicePunctuationLayout(voicePunctuationRowEnabled: Boolean): Boolean =
+        voicePunctuationRowEnabled
+
+    fun showAutoPunctuationToggle(punctuationPackState: VoicePackState): Boolean =
+        punctuationPackState is VoicePackState.Installed
+
+    fun showAutoPunctuationEndSentence(
+        punctuationPackState: VoicePackState,
+        autoPunctuationEnabled: Boolean
+    ): Boolean = punctuationPackState is VoicePackState.Installed && autoPunctuationEnabled
+
+    fun showBanglaLayoutSection(enabledLanguages: Collection<String>): Boolean =
+        "bn" in enabledLanguages
+
+    fun showBanglaScriptSuggestions(
+        enabledLanguages: Collection<String>,
+        banglaScriptShortcutEnabled: Boolean
+    ): Boolean = "bn" in enabledLanguages && banglaScriptShortcutEnabled
+
+    fun showHindiScriptShortcut(enabledLanguages: Collection<String>): Boolean =
+        "hi" in enabledLanguages
+
+    fun showUrduScriptShortcut(enabledLanguages: Collection<String>): Boolean =
+        "ur" in enabledLanguages
+
+    fun showArabicHarakatBar(enabledLanguages: Collection<String>): Boolean =
+        "ar" in enabledLanguages
+
+    fun showOtherLanguageLayoutsSection(enabledLanguages: Collection<String>): Boolean =
+        "hi" in enabledLanguages || "ur" in enabledLanguages || "ar" in enabledLanguages
+
+    fun showClipboardSubSettings(clipboardHistoryEnabled: Boolean): Boolean =
+        clipboardHistoryEnabled
+
+    fun showEnglishWordOption(enabledLanguages: Collection<String>): Boolean =
+        enabledLanguages.any { it == "bn" || it == "hi" || it == "ur" }
+
+    fun showAutoCapitalization(enabledLanguages: Collection<String>): Boolean =
+        "en" in enabledLanguages
+
+    fun showKeyPopupDuration(keyPopupEnabled: Boolean): Boolean =
+        keyPopupEnabled
+}
+
 private enum class SettingsDestination(val title: String) {
     HOME("Bikolpo"),
     LANGUAGES_VOICE("Languages & Voice"),
@@ -183,6 +229,7 @@ fun SettingsScreen(
     val emojiKeyEnabled by viewModel.emojiKeyEnabled.collectAsState()
     val emojiSuggestionsEnabled by viewModel.emojiSuggestionsEnabled.collectAsState()
     val showEmojiInTopBar by viewModel.showEmojiInTopBar.collectAsState()
+    val showNumberRow by viewModel.showNumberRow.collectAsState()
     val keepVoiceActiveWhileTyping by viewModel.keepVoiceActiveWhileTyping.collectAsState()
     val longPressSymbolsEnabled by viewModel.longPressSymbolsEnabled.collectAsState()
     val voicePunctuationRowEnabled by viewModel.voicePunctuationRowEnabled.collectAsState()
@@ -424,12 +471,14 @@ fun SettingsScreen(
                     SettingsDestination.THEMES -> Unit
 
                     SettingsDestination.KEYBOARD_LAYOUT -> KeyboardAndLayoutScreen(
+                        enabledLanguages = enabledLanguages,
                         keyboardHeightPreset = keyboardHeightPreset,
                         banglaScriptShortcutEnabled = banglaScriptShortcutEnabled,
                         banglaScriptSuggestionsEnabled = banglaScriptSuggestionsEnabled,
                         hindiScriptShortcutEnabled = hindiScriptShortcutEnabled,
                         urduScriptShortcutEnabled = urduScriptShortcutEnabled,
                         arabicHarakatBarEnabled = arabicHarakatBarEnabled,
+                        showNumberRow = showNumberRow,
                         terminalKeysEnabled = terminalKeysEnabled,
                         emojiKeyEnabled = emojiKeyEnabled,
                         showEmojiInTopBar = showEmojiInTopBar,
@@ -439,12 +488,14 @@ fun SettingsScreen(
                         onHindiScriptShortcutChange = viewModel::setHindiScriptShortcutEnabled,
                         onUrduScriptShortcutChange = viewModel::setUrduScriptShortcutEnabled,
                         onArabicHarakatBarChange = viewModel::setArabicHarakatBarEnabled,
+                        onShowNumberRowChange = viewModel::setShowNumberRowEnabled,
                         onTerminalKeysChange = viewModel::setTerminalKeysEnabled,
                         onEmojiKeyChange = viewModel::setEmojiKeyEnabled,
                         onShowEmojiInTopBarChange = viewModel::setShowEmojiInTopBarEnabled
                     )
 
                     SettingsDestination.TYPING_FEEDBACK -> TypingAndFeedbackScreen(
+                        enabledLanguages = enabledLanguages,
                         englishOptionInBanglaEnabled = englishOptionInBanglaEnabled,
                         nextWordPredictionEnabled = nextWordPredictionEnabled,
                         pickToFixEnabled = pickToFixEnabled,
@@ -1313,9 +1364,11 @@ private fun LanguagesAndVoiceScreen(
             )
         }
 
-        if (voicePunctuationRowEnabled) {
-            HorizontalDivider(color = colors.outlineVariant)
+        AnimatedVisibility(
+            visible = SettingsVisibility.showVoicePunctuationLayout(voicePunctuationRowEnabled)
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HorizontalDivider(color = colors.outlineVariant)
                 Text(
                     text = "Punctuation Row Layout",
                     color = colors.onSurface,
@@ -1414,59 +1467,72 @@ private fun LanguagesAndVoiceScreen(
             )
         }
 
-        HorizontalDivider(color = colors.outlineVariant)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        AnimatedVisibility(
+            visible = SettingsVisibility.showAutoPunctuationToggle(punctuationPackState)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Enable Auto-Punctuation",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Add commas and question marks automatically as you speak",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = autoPunctuationEnabled,
-                onCheckedChange = onAutoPunctuationChange
-            )
-        }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(color = colors.outlineVariant)
 
-        if (autoPunctuationEnabled) {
-            HorizontalDivider(color = colors.outlineVariant)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Auto-End Sentence (। / .)",
-                        color = colors.onSurface,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Add a danda or period automatically after a pause. Keep off to avoid unexpected sentence endings while thinking.",
-                        color = colors.onSurfaceVariant,
-                        fontSize = 12.sp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Enable Auto-Punctuation",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Add commas and question marks automatically as you speak",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = autoPunctuationEnabled,
+                        onCheckedChange = onAutoPunctuationChange
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = autoPunctuationEndSentence,
-                    onCheckedChange = onAutoPunctuationEndSentenceChange
-                )
+
+                AnimatedVisibility(
+                    visible = SettingsVisibility.showAutoPunctuationEndSentence(
+                        punctuationPackState = punctuationPackState,
+                        autoPunctuationEnabled = autoPunctuationEnabled
+                    )
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        HorizontalDivider(color = colors.outlineVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-End Sentence (। / .)",
+                                    color = colors.onSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Add a danda or period automatically after a pause. Keep off to avoid unexpected sentence endings while thinking.",
+                                    color = colors.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = autoPunctuationEndSentence,
+                                onCheckedChange = onAutoPunctuationEndSentenceChange
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1483,12 +1549,14 @@ private fun LanguagesAndVoiceScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KeyboardAndLayoutScreen(
+    enabledLanguages: Collection<String>,
     keyboardHeightPreset: KeyboardHeightPreset,
     banglaScriptShortcutEnabled: Boolean,
     banglaScriptSuggestionsEnabled: Boolean,
     hindiScriptShortcutEnabled: Boolean,
     urduScriptShortcutEnabled: Boolean,
     arabicHarakatBarEnabled: Boolean,
+    showNumberRow: Boolean,
     terminalKeysEnabled: Boolean,
     emojiKeyEnabled: Boolean,
     showEmojiInTopBar: Boolean,
@@ -1498,6 +1566,7 @@ private fun KeyboardAndLayoutScreen(
     onHindiScriptShortcutChange: (Boolean) -> Unit,
     onUrduScriptShortcutChange: (Boolean) -> Unit,
     onArabicHarakatBarChange: (Boolean) -> Unit,
+    onShowNumberRowChange: (Boolean) -> Unit,
     onTerminalKeysChange: (Boolean) -> Unit,
     onEmojiKeyChange: (Boolean) -> Unit,
     onShowEmojiInTopBarChange: (Boolean) -> Unit
@@ -1562,136 +1631,187 @@ private fun KeyboardAndLayoutScreen(
         }
     }
 
-    SectionCard(title = "Bangla Layout") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Bangla Letter Layout (ক খ গ)",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show the ক button for direct Bangla letter typing",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Switch(
-                checked = banglaScriptShortcutEnabled,
-                onCheckedChange = onBanglaScriptShortcutChange
-            )
-        }
-        HorizontalDivider(color = colors.outlineVariant)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Word Suggestions for ক খ গ",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show word suggestions above Bangla letters",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
+    AnimatedVisibility(visible = SettingsVisibility.showBanglaLayoutSection(enabledLanguages)) {
+        SectionCard(title = "Bangla Layout") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Bangla Letter Layout (ক খ গ)",
+                        color = colors.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Show the ক button for direct Bangla letter typing",
+                        color = colors.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Switch(
+                    checked = banglaScriptShortcutEnabled,
+                    onCheckedChange = onBanglaScriptShortcutChange
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Switch(
-                checked = banglaScriptSuggestionsEnabled,
-                onCheckedChange = onBanglaScriptSuggestionsChange
-            )
+            AnimatedVisibility(
+                visible = SettingsVisibility.showBanglaScriptSuggestions(
+                    enabledLanguages = enabledLanguages,
+                    banglaScriptShortcutEnabled = banglaScriptShortcutEnabled
+                )
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Word Suggestions for ক খ গ",
+                                color = colors.onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Show word suggestions above Bangla letters",
+                                color = colors.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = banglaScriptSuggestionsEnabled,
+                            onCheckedChange = onBanglaScriptSuggestionsChange
+                        )
+                    }
+                }
+            }
         }
     }
 
-    SectionCard(title = "Hindi, Urdu & Arabic Layouts") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Hindi Letter Layout (क ख ग)",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show a क button on the keyboard bar for direct Hindi letters",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
+    AnimatedVisibility(visible = SettingsVisibility.showOtherLanguageLayoutsSection(enabledLanguages)) {
+        SectionCard(title = "Hindi, Urdu & Arabic Layouts") {
+            var shownFirst = false
+            if (SettingsVisibility.showHindiScriptShortcut(enabledLanguages)) {
+                shownFirst = true
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hindi Letter Layout (क ख ग)",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Show a क button on the keyboard bar for direct Hindi letters",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = hindiScriptShortcutEnabled,
+                        onCheckedChange = onHindiScriptShortcutChange
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Switch(
-                checked = hindiScriptShortcutEnabled,
-                onCheckedChange = onHindiScriptShortcutChange
-            )
-        }
-        HorizontalDivider(color = colors.outlineVariant)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Urdu Letter Layout (ا ب پ)",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show a quick switch between Roman Urdu and Urdu letters",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
+            if (SettingsVisibility.showUrduScriptShortcut(enabledLanguages)) {
+                if (shownFirst) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                }
+                shownFirst = true
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Urdu Letter Layout (ا ب پ)",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Show a quick switch between Roman Urdu and Urdu letters",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = urduScriptShortcutEnabled,
+                        onCheckedChange = onUrduScriptShortcutChange
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Switch(
-                checked = urduScriptShortcutEnabled,
-                onCheckedChange = onUrduScriptShortcutChange
-            )
-        }
-        HorizontalDivider(color = colors.outlineVariant)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Arabic Vowel Marks Bar",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show quick vowel marks above Arabic letters",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
+            if (SettingsVisibility.showArabicHarakatBar(enabledLanguages)) {
+                if (shownFirst) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Arabic Vowel Marks Bar",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Show quick vowel marks above Arabic letters",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = arabicHarakatBarEnabled,
+                        onCheckedChange = onArabicHarakatBarChange
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Switch(
-                checked = arabicHarakatBarEnabled,
-                onCheckedChange = onArabicHarakatBarChange
-            )
         }
     }
 
     SectionCard(title = "Extra Keys") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Number row",
+                    color = colors.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Show a dedicated number row at the top of the keyboard",
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = showNumberRow,
+                onCheckedChange = onShowNumberRowChange
+            )
+        }
+        HorizontalDivider(color = colors.outlineVariant)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1855,60 +1975,64 @@ private fun ClipboardSettingsScreen(
             )
         }
 
-        HorizontalDivider(color = colors.outlineVariant)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        AnimatedVisibility(
+            visible = SettingsVisibility.showClipboardSubSettings(clipboardHistoryEnabled)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Save Copied Images",
-                    color = if (clipboardHistoryEnabled) colors.onSurface else colors.onSurfaceVariant,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Keep copied screenshots and photos in clipboard",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = clipboardImagesEnabled,
-                enabled = clipboardHistoryEnabled,
-                onCheckedChange = onClipboardImagesChange
-            )
-        }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(color = colors.outlineVariant)
 
-        HorizontalDivider(color = colors.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Save Copied Images",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Keep copied screenshots and photos in clipboard",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = clipboardImagesEnabled,
+                        onCheckedChange = onClipboardImagesChange
+                    )
+                }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Auto-Clear After 24 Hours",
-                    color = if (clipboardHistoryEnabled) colors.onSurface else colors.onSurfaceVariant,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Automatically remove unpinned items older than 24 hours",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
+                HorizontalDivider(color = colors.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-Clear After 24 Hours",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Automatically remove unpinned items older than 24 hours",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = clipboardAutoExpireEnabled,
+                        onCheckedChange = onClipboardAutoExpireChange
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = clipboardAutoExpireEnabled,
-                enabled = clipboardHistoryEnabled,
-                onCheckedChange = onClipboardAutoExpireChange
-            )
         }
     }
 
@@ -1960,6 +2084,7 @@ private fun ClipboardSettingsScreen(
 
 @Composable
 private fun TypingAndFeedbackScreen(
+    enabledLanguages: Collection<String>,
     englishOptionInBanglaEnabled: Boolean,
     nextWordPredictionEnabled: Boolean,
     pickToFixEnabled: Boolean,
@@ -1986,32 +2111,36 @@ private fun TypingAndFeedbackScreen(
     val colors = MaterialTheme.colorScheme
 
     SectionCard(title = "Suggestions") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "English Word Option",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show typed English word first while typing other languages",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = englishOptionInBanglaEnabled,
-                onCheckedChange = onEnglishOptionInBanglaChange
-            )
-        }
+        AnimatedVisibility(visible = SettingsVisibility.showEnglishWordOption(enabledLanguages)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "English Word Option",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Show typed English word first while typing other languages",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = englishOptionInBanglaEnabled,
+                        onCheckedChange = onEnglishOptionInBanglaChange
+                    )
+                }
 
-        HorizontalDivider(color = colors.outlineVariant)
+                HorizontalDivider(color = colors.outlineVariant)
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2121,32 +2250,36 @@ private fun TypingAndFeedbackScreen(
 
         HorizontalDivider(color = colors.outlineVariant)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Auto-Capitalization",
-                    color = colors.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Capitalize the first letter of new English sentences",
-                    color = colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = autoCapitalizationEnabled,
-                onCheckedChange = onAutoCapitalizationChange
-            )
-        }
+        AnimatedVisibility(visible = SettingsVisibility.showAutoCapitalization(enabledLanguages)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-Capitalization",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Capitalize the first letter of new English sentences",
+                            color = colors.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = autoCapitalizationEnabled,
+                        onCheckedChange = onAutoCapitalizationChange
+                    )
+                }
 
-        HorizontalDivider(color = colors.outlineVariant)
+                HorizontalDivider(color = colors.outlineVariant)
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2239,40 +2372,41 @@ private fun TypingAndFeedbackScreen(
             )
         }
 
-        HorizontalDivider(color = colors.outlineVariant)
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Popup Duration",
-                    color = if (keyPopupEnabled) colors.onSurface else colors.onSurfaceVariant,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = if (keyPopupDurationMs == 0) "Instant" else "$keyPopupDurationMs ms",
-                    color = if (keyPopupEnabled) colors.primary else colors.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+        AnimatedVisibility(visible = SettingsVisibility.showKeyPopupDuration(keyPopupEnabled)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                HorizontalDivider(color = colors.outlineVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Popup Duration",
+                        color = colors.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (keyPopupDurationMs == 0) "Instant" else "$keyPopupDurationMs ms",
+                        color = colors.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Slider(
+                    value = keyPopupDurationMs.toFloat(),
+                    onValueChange = { raw ->
+                        val snapped = ((raw / 10f).roundToInt() * 10).coerceIn(
+                            0,
+                            BikolpoPreferences.MAX_KEY_POPUP_DURATION_MS
+                        )
+                        onKeyPopupDurationChange(snapped)
+                    },
+                    valueRange = 0f..BikolpoPreferences.MAX_KEY_POPUP_DURATION_MS.toFloat(),
+                    steps = 19
                 )
             }
-            Slider(
-                value = keyPopupDurationMs.toFloat(),
-                onValueChange = { raw ->
-                    val snapped = ((raw / 10f).roundToInt() * 10).coerceIn(
-                        0,
-                        BikolpoPreferences.MAX_KEY_POPUP_DURATION_MS
-                    )
-                    onKeyPopupDurationChange(snapped)
-                },
-                valueRange = 0f..BikolpoPreferences.MAX_KEY_POPUP_DURATION_MS.toFloat(),
-                steps = 19,
-                enabled = keyPopupEnabled
-            )
         }
     }
 

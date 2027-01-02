@@ -138,7 +138,7 @@ class SimultaneousVoiceCoordinatorTest {
     }
 
     @Test
-    fun activeEditorSelectionDropsVoiceEventsAndProtectsSelectedWord() {
+    fun activeEditorSelectionProtectsIdleSelectionAndAllowsDeliberateVoiceReplace() {
         val coordinator = SimultaneousVoiceCoordinator(clockMs = { 20_000L })
         val epoch0 = coordinator.resetForNewSession()
 
@@ -147,7 +147,7 @@ class SimultaneousVoiceCoordinatorTest {
         assertTrue(coordinator.isEditorSelectionActive())
         assertTrue(epochDuringSel > epoch0)
 
-        // Incoming partials/commits must be dropped so setComposingText/commitText never wipes selected text.
+        // Pre-selection stale events are always dropped.
         assertEquals(
             SimultaneousVoiceCoordinator.VoiceDispatchResult.DropStale,
             coordinator.onIncomingVoiceEvents(
@@ -158,23 +158,49 @@ class SimultaneousVoiceCoordinatorTest {
                 capturedEpoch = epoch0
             )
         )
+
+        // Blank partials / EndOfUtterance during current selection epoch are also dropped safely.
         assertEquals(
             SimultaneousVoiceCoordinator.VoiceDispatchResult.DropStale,
             coordinator.onIncomingVoiceEvents(
-                listOf(VoiceRecognitionEvent.Partial("ghost", joinFirst = false)),
+                listOf(
+                    VoiceRecognitionEvent.Partial("   ", joinFirst = false),
+                    VoiceRecognitionEvent.EndOfUtterance(atSeconds = 1.0f, probability = 0.9f)
+                ),
                 capturedEpoch = epochDuringSel
             )
         )
+        assertTrue(coordinator.isEditorSelectionActive())
         assertNull(coordinator.drainReleasedHeldEvents())
 
-        // Clearing selection re-enables emission only for the fresh epoch.
+        // Deliberate non-empty post-selection speech emits with replaceSelection = true and clears selection guard.
+        val replaced = coordinator.onIncomingVoiceEvents(
+            listOf(VoiceRecognitionEvent.Partial("সোনার", joinFirst = false)),
+            capturedEpoch = epochDuringSel
+        )
+        assertTrue(replaced is SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit)
+        val replaceEmit = replaced as SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit
+        assertTrue(replaceEmit.replaceSelection)
+        assertFalse(coordinator.isEditorSelectionActive())
+
+        // Subsequent events in the same epoch flow normally (replaceSelection = false).
+        val followUp = coordinator.onIncomingVoiceEvents(
+            listOf(VoiceRecognitionEvent.Commit("সোনার", joinFirst = false)),
+            capturedEpoch = epochDuringSel
+        )
+        assertTrue(followUp is SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit)
+        assertFalse((followUp as SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit).replaceSelection)
+
+        // Clearing selection when nothing was spoken re-enables emission only for the fresh epoch.
+        val epochIdleSel = coordinator.setEditorSelectionActive(true)
         val epochAfterSel = coordinator.setEditorSelectionActive(false)
         assertFalse(coordinator.isEditorSelectionActive())
-        assertTrue(epochAfterSel > epochDuringSel)
+        assertTrue(epochAfterSel > epochIdleSel)
         val emitted = coordinator.onIncomingVoiceEvents(
             listOf(VoiceRecognitionEvent.Commit("next", joinFirst = false)),
             capturedEpoch = epochAfterSel
         )
         assertTrue(emitted is SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit)
+        assertFalse((emitted as SimultaneousVoiceCoordinator.VoiceDispatchResult.Emit).replaceSelection)
     }
 }

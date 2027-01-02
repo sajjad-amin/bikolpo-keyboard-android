@@ -217,6 +217,9 @@ class BikolpoPreferences internal constructor(
     private val _longPressSymbolsEnabled = MutableStateFlow(readLongPressSymbolsEnabled())
     val longPressSymbolsEnabled: StateFlow<Boolean> = _longPressSymbolsEnabled.asStateFlow()
 
+    private val _showNumberRow = MutableStateFlow(readShowNumberRow())
+    val showNumberRow: StateFlow<Boolean> = _showNumberRow.asStateFlow()
+
     private val _voicePunctuationRowEnabled = MutableStateFlow(readVoicePunctuationRowEnabled())
     val voicePunctuationRowEnabled: StateFlow<Boolean> = _voicePunctuationRowEnabled.asStateFlow()
 
@@ -304,6 +307,7 @@ class BikolpoPreferences internal constructor(
                 _keepVoiceActiveWhileTyping.value = readKeepVoiceActiveWhileTyping()
             }
             KEY_LONG_PRESS_SYMBOLS -> _longPressSymbolsEnabled.value = readLongPressSymbolsEnabled()
+            KEY_SHOW_NUMBER_ROW -> _showNumberRow.value = readShowNumberRow()
             KEY_VOICE_PUNCTUATION_ROW -> _voicePunctuationRowEnabled.value = readVoicePunctuationRowEnabled()
             KEY_VOICE_PUNCTUATION_LAYOUT -> _voicePunctuationLayout.value = readVoicePunctuationLayout()
             KEY_THEME_PRESET,
@@ -363,6 +367,7 @@ class BikolpoPreferences internal constructor(
         _showEmojiInTopBar.value = readShowEmojiInTopBar()
         _keepVoiceActiveWhileTyping.value = readKeepVoiceActiveWhileTyping()
         _longPressSymbolsEnabled.value = readLongPressSymbolsEnabled()
+        _showNumberRow.value = readShowNumberRow()
         _voicePunctuationRowEnabled.value = readVoicePunctuationRowEnabled()
         _voicePunctuationLayout.value = readVoicePunctuationLayout()
         _themeConfig.value = readThemeConfig()
@@ -585,6 +590,13 @@ class BikolpoPreferences internal constructor(
     fun setLongPressSymbolsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_LONG_PRESS_SYMBOLS, enabled).apply()
         _longPressSymbolsEnabled.value = enabled
+    }
+
+    fun isShowNumberRowEnabled(): Boolean = readShowNumberRow()
+
+    fun setShowNumberRowEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_NUMBER_ROW, enabled).apply()
+        _showNumberRow.value = enabled
     }
 
     fun isVoicePunctuationRowEnabled(): Boolean = readVoicePunctuationRowEnabled()
@@ -890,6 +902,9 @@ class BikolpoPreferences internal constructor(
     private fun readLongPressSymbolsEnabled(): Boolean =
         prefs.getBoolean(KEY_LONG_PRESS_SYMBOLS, true)
 
+    private fun readShowNumberRow(): Boolean =
+        prefs.getBoolean(KEY_SHOW_NUMBER_ROW, false)
+
     private fun readVoicePunctuationRowEnabled(): Boolean =
         prefs.getBoolean(KEY_VOICE_PUNCTUATION_ROW, false)
 
@@ -970,6 +985,7 @@ class BikolpoPreferences internal constructor(
         private const val KEY_SHOW_EMOJI_IN_TOP_BAR = "show_emoji_in_top_bar"
         private const val KEY_KEEP_VOICE_ACTIVE_WHILE_TYPING = "keep_voice_active_while_typing"
         private const val KEY_LONG_PRESS_SYMBOLS = "long_press_symbols_enabled"
+        private const val KEY_SHOW_NUMBER_ROW = "show_number_row"
         private const val KEY_VOICE_PUNCTUATION_ROW = "voice_punctuation_row_enabled"
         private const val KEY_VOICE_PUNCTUATION_LAYOUT = "voice_punctuation_layout"
         private const val KEY_THEME_PRESET = "keyboard_theme_preset"

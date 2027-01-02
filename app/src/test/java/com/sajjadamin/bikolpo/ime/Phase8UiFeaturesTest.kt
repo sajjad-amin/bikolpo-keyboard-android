@@ -134,4 +134,92 @@ class Phase8UiFeaturesTest {
         assertEquals("#E84A3C", ThemeContrastEngine.formatHex(0xFFE84A3C.toInt()))
         assertEquals(0xFFE84A3C.toInt(), ThemeContrastEngine.parseHexColor("#e84a3c"))
     }
+
+    @Test
+    fun topBarUndoPopupContainsOnlyUndoAndRedoWithoutSettings() {
+        assertFalse(TopBarUndoPopupSpec.TOP_BAR_HAS_SETTINGS_BUTTON)
+        assertFalse(TopBarUndoPopupSpec.POPUP_HAS_SETTINGS_BUTTON)
+        assertEquals(listOf("Undo", "Redo"), TopBarUndoPopupSpec.POPUP_ACTIONS)
+        assertFalse(TopBarUndoPopupSpec.POPUP_ACTIONS.contains("Settings"))
+    }
+
+    @Test
+    fun dependentSettingsVisibilityHidesOrphanedSubToggles() {
+        val bnOnly = setOf(BikolpoPreferences.LANG_BN)
+        val enOnly = setOf(BikolpoPreferences.LANG_EN)
+
+        // Bangla অআকখ suggestion toggle requires BOTH Bangla enabled AND অআকখ layout enabled.
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showBanglaLayoutSection(bnOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showBanglaLayoutSection(enOnly))
+        assertFalse(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showBanglaScriptSuggestions(
+                enabledLanguages = bnOnly,
+                banglaScriptShortcutEnabled = false
+            )
+        )
+        assertFalse(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showBanglaScriptSuggestions(
+                enabledLanguages = enOnly,
+                banglaScriptShortcutEnabled = true
+            )
+        )
+        assertTrue(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showBanglaScriptSuggestions(
+                enabledLanguages = bnOnly,
+                banglaScriptShortcutEnabled = true
+            )
+        )
+
+        // Language-specific layout toggles only appear when that language is enabled.
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showHindiScriptShortcut(bnOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showUrduScriptShortcut(bnOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showArabicHarakatBar(bnOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showOtherLanguageLayoutsSection(bnOnly))
+        assertTrue(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showOtherLanguageLayoutsSection(
+                setOf(BikolpoPreferences.LANG_BN, BikolpoPreferences.LANG_AR)
+            )
+        )
+        assertTrue(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showArabicHarakatBar(
+                setOf(BikolpoPreferences.LANG_AR)
+            )
+        )
+
+        // Punctuation & Auto-Punctuation sub-toggles follow their parents.
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showVoicePunctuationLayout(false))
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showVoicePunctuationLayout(true))
+        assertFalse(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showAutoPunctuationToggle(
+                com.sajjadamin.bikolpo.core.voice.VoicePackState.NotDownloaded
+            )
+        )
+        val installed = com.sajjadamin.bikolpo.core.voice.VoicePackState.Installed(
+            sizeBytes = 1L,
+            installedVersion = 1
+        )
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showAutoPunctuationToggle(installed))
+        assertFalse(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showAutoPunctuationEndSentence(
+                punctuationPackState = installed,
+                autoPunctuationEnabled = false
+            )
+        )
+        assertTrue(
+            com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showAutoPunctuationEndSentence(
+                punctuationPackState = installed,
+                autoPunctuationEnabled = true
+            )
+        )
+
+        // Typing, Clipboard, Key Popup sub-toggles follow their parents.
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showEnglishWordOption(bnOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showEnglishWordOption(enOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showAutoCapitalization(bnOnly))
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showAutoCapitalization(enOnly))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showClipboardSubSettings(false))
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showClipboardSubSettings(true))
+        assertFalse(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showKeyPopupDuration(false))
+        assertTrue(com.sajjadamin.bikolpo.ui.settings.SettingsVisibility.showKeyPopupDuration(true))
+    }
 }
